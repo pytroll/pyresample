@@ -28,6 +28,105 @@ import pytest
 from pyresample.test.utils import TEST_FILES_PATH
 
 
+@pytest.mark.parametrize('future_geometries', [False, True])
+def test_dynamic_area_dump_round_trip(future_geometries):
+    """Round-trip the YAML configuration of a dynamic area."""
+    from pyresample import config
+    from pyresample.area_config import load_area_from_string
+    from pyresample.geometry import DynamicAreaDefinition
+
+    source = """sample:
+  description: Dynamic sample
+  projection: {EPSG: 4087}
+  resolution:
+    dx: 2
+    dy: 3
+    units: km
+"""
+    with config.set({'features.future_geometries': future_geometries}):
+        assert config.get('features.future_geometries') is future_geometries
+        area = load_area_from_string(source)
+        restored = load_area_from_string(area.dump())
+
+    assert isinstance(restored, DynamicAreaDefinition)
+    assert restored.area_id == 'sample'
+    assert restored.description == 'Dynamic sample'
+    assert restored.resolution == (2000, 3000)
+    assert restored.shape == (None, None)
+    data = np.meshgrid([10.0, 10.2], [55.0, 55.1])
+    assert restored.freeze(data) == area.freeze(data)
+
+
+def test_dump_dynamic_area_shape_and_projection(tmp_path):
+    """Save typed shape values and a CRS object to a YAML file."""
+    import yaml
+    from pyproj import CRS
+
+    from pyresample.area_config import load_area_from_string
+    from pyresample.geometry import DynamicAreaDefinition
+
+    crs = CRS.from_proj4('+proj=eqc +lat_ts=17 +lon_0=11 +datum=WGS84 +units=m')
+    area = DynamicAreaDefinition('shaped', 'Known shape', crs, width=np.int64(8), height=np.int32(5),
+                                 optimize_projection=True)
+    filename = tmp_path / 'areas.yaml'
+    filename.write_text('# Area definitions\n')
+    assert area.dump(filename) is None
+    assert filename.read_text() == '# Area definitions\n' + area.dump()
+
+    restored = load_area_from_string(filename.read_text())
+    assert isinstance(restored, DynamicAreaDefinition)
+    assert restored.shape == (5, 8)
+    assert restored.resolution is None
+    assert restored.optimize_projection
+    assert CRS.from_user_input(yaml.safe_load(restored.dump())['shaped']['projection']) == crs
+
+
+def test_dump_dynamic_area_extent_with_partial_projection():
+    """Save the extent and an incomplete projection before freezing."""
+    from pyresample.area_config import load_area_from_string
+    from pyresample.geometry import DynamicAreaDefinition
+
+    extent = tuple(np.array([0, 0, 16000, 10000], dtype=np.float32))
+    area = DynamicAreaDefinition('partial', 'Known extent', {'lon_0': np.float64(11.5)}, area_extent=extent)
+    stream = io.StringIO()
+    assert area.dump(stream) is None
+    restored = load_area_from_string(stream.getvalue())
+
+    assert isinstance(restored, DynamicAreaDefinition)
+    assert tuple(restored.area_extent) == extent
+    assert restored.shape == (None, None)
+    projection = {'proj': 'eqc', 'datum': 'WGS84', 'units': 'm'}
+    assert restored.freeze(None, shape=(5, 8), proj_info=projection) == area.freeze(
+        None, shape=(5, 8), proj_info=projection
+    )
+
+
+def test_dump_partial_projection_with_explicit_units():
+    """Preserve named units until an incomplete CRS can be resolved."""
+    from pyresample.area_config import load_area_from_string
+
+    source = """resolution_area:
+  projection: {proj: utm, datum: WGS84}
+  resolution: {dx: 2, dy: 3, units: km}
+extent_area:
+  projection: {proj: utm, datum: WGS84}
+  area_extent: {lower_left_xy: [470, 4500], upper_right_xy: [520, 4550], units: km}
+"""
+    area, extent_area = load_area_from_string(source)
+    restored, restored_extent = load_area_from_string(area.dump() + extent_area.dump())
+
+    assert restored.resolution.attrs['units'] == 'km'
+    np.testing.assert_array_equal(restored.resolution, [2, 3])
+    assert restored_extent.area_extent.attrs['units'] == 'km'
+    np.testing.assert_array_equal(restored_extent.area_extent, [470, 4500, 520, 4550])
+
+    lonlats = np.meshgrid([-72.0, -71.8], [45.0, 45.2])
+    options = dict(resolution=(2000, 3000), proj_info={'zone': 19, 'units': 'm'})
+    frozen = restored.freeze(lonlats, **options)
+    assert frozen == area.freeze(lonlats, **options)
+    assert frozen.crs.to_epsg() == 32619
+
+
 class TestLegacyAreaParser(unittest.TestCase):
     """Test legacy .cfg parsing."""
 
