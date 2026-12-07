@@ -150,13 +150,29 @@ def test_failed_save_leaves_no_entry(cache):
 def test_concurrently_written_entry_is_kept(cache):
     """Test that losing the race to write an entry keeps the winner's entry."""
     def _other_process_wins(src, dst):
-        os.mkdir(dst)
+        shutil.copytree(src, dst)
         raise OSError("Directory not empty")
 
     with mock.patch("pyresample._caching.os.rename", side_effect=_other_process_wins):
         cache.save("key", {"arr": np.zeros(3)})
 
     assert os.listdir(cache.directory) == ["key.zarr"]
+    np.testing.assert_array_equal(cache.load("key")["arr"].compute(), np.zeros(3))
+
+
+@pytest.mark.parametrize("other_process_writes", [False, True])
+def test_failed_rename_is_raised_unless_a_valid_entry_exists(cache, other_process_writes):
+    """Test that errors like missing permissions are not hidden by an existing directory."""
+    def _fail(src, dst):
+        if other_process_writes:
+            os.mkdir(dst)
+        raise PermissionError("Permission denied")
+
+    with mock.patch("pyresample._caching.os.rename", side_effect=_fail):
+        with pytest.raises(PermissionError):
+            cache.save("key", {"arr": np.zeros(3)})
+
+    assert cache.load("key") is None
 
 
 def test_clear(cache):

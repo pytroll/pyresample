@@ -291,14 +291,25 @@ class ZarrCache:
             if path.is_dir():
                 logger.info("Replacing incompatible cached resampling LUTs in %s", path)
                 shutil.rmtree(path, ignore_errors=True)
-            os.rename(tmp_path, path)
-        except OSError:
-            if not path.is_dir():
-                raise
-            # Another process wrote the same entry first, keep theirs.
+            self._move_into_place(tmp_path, key)
         finally:
             if tmp_path.exists():
                 shutil.rmtree(tmp_path, ignore_errors=True)
+
+    def _move_into_place(self, tmp_path: Path, key: str) -> None:
+        """Rename a fully written entry to the path of the cache entry *key*.
+
+        The rename fails if another process wrote the same entry in the
+        meantime. Their entry is kept if it is valid, any other error, such as
+        missing permissions, is raised.
+        """
+        path = self.get_path(key)
+        try:
+            os.rename(tmp_path, path)
+        except OSError:
+            if not self._is_compatible(self.get_attrs(key)):
+                raise
+            logger.debug("Keeping cached resampling LUTs written concurrently to %s", path)
 
     def clear(self) -> None:
         """Remove all entries of this namespace and version."""

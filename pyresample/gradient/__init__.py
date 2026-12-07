@@ -316,6 +316,10 @@ class ResampleBlocksGradientSearchResampler(BaseResampler):
                            "chunks": [list(dim_chunks) for dim_chunks in chunks]}
             cache.save(key, {"indices_xy": self._get_indices(chunk_size)}, description=description)
             cached = cache.load(key, chunks={"indices_xy": chunks})
+            if cached is None:
+                logger.warning("Can't read the gradient search indices just cached to %s, "
+                               "using uncached indices", cache.get_path(key))
+                return self._get_indices(chunk_size)
         return cached["indices_xy"]
 
     @ensure_data_array
