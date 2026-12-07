@@ -317,20 +317,26 @@ class ZarrCache:
 
 
 def hash_cache_key(*parts: Any) -> str:
-    """Create a cache key from geometries, strings, numbers and numpy arrays.
+    """Create a cache key from geometries, numpy arrays and JSON serializable values.
 
     Geometries are hashed with their ``update_hash`` method, so the key only
     depends on the geometry's values (CRS, shape and extent for areas) and not
-    on metadata such as its name.
+    on metadata such as its name. Arrays are hashed together with their dtype
+    and shape, and other values as JSON with sorted keys. Each part is tagged
+    with its kind and length, so different parts can't produce the same key by
+    their bytes running together, like ``("a", "b")`` and ``("ab",)`` would.
     """
     import numpy as np
 
     the_hash = hashlib.sha1()  # nosec: B324
     for part in parts:
         if hasattr(part, "update_hash"):
-            part.update_hash(the_hash)
+            kind, payload = "geometry", part.update_hash().digest()
         elif isinstance(part, np.ndarray):
-            the_hash.update(np.ascontiguousarray(part))
+            kind = f"array:{part.dtype.str}:{list(part.shape)}"
+            payload = np.ascontiguousarray(part).tobytes()
         else:
-            the_hash.update(json.dumps(part).encode("utf8"))
+            kind, payload = "json", json.dumps(part, sort_keys=True).encode("utf8")
+        the_hash.update(f"{kind}:{len(payload)}:".encode("utf8"))
+        the_hash.update(payload)
     return the_hash.hexdigest()

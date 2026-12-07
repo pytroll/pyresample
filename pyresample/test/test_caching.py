@@ -192,5 +192,26 @@ def test_hash_cache_key_depends_on_values_not_names(create_test_area):
     assert hash_cache_key(area1, "wkt") == hash_cache_key(area2, "wkt")
     assert hash_cache_key(area1, "wkt") != hash_cache_key(area3, "wkt")
     assert hash_cache_key(area1, "wkt") != hash_cache_key(area1, "other wkt")
-    assert hash_cache_key("a", "b") != hash_cache_key("ab")
     assert hash_cache_key(np.arange(3), 1.5) == hash_cache_key(np.arange(3), 1.5)
+
+
+@pytest.mark.parametrize(("parts1", "parts2"), [
+    (("a", "b"), ("ab",)),
+    ((1, 23), (12, 3)),
+    ((np.zeros((2, 3)),), (np.zeros((3, 2)),)),
+    ((np.zeros(4, dtype=np.float32),), (np.zeros(2, dtype=np.float64),)),
+    ((np.zeros(2, dtype="<f8"),), (np.zeros(2, dtype=">f8"),)),
+    ((np.arange(2), np.arange(1)), (np.arange(1), np.arange(2))),
+    (("[1, 2]",), ([1, 2],)),
+])
+def test_hash_cache_key_distinguishes_parts(parts1, parts2):
+    assert hash_cache_key(*parts1) != hash_cache_key(*parts2)
+
+
+def test_hash_cache_key_does_not_depend_on_dict_order():
+    assert hash_cache_key({"a": 1, "b": 2}) == hash_cache_key({"b": 2, "a": 1})
+
+
+def test_hash_cache_key_handles_non_contiguous_arrays():
+    arr = np.arange(12).reshape(3, 4)
+    assert hash_cache_key(arr.T) == hash_cache_key(np.ascontiguousarray(arr.T))
