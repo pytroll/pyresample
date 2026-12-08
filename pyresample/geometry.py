@@ -1099,6 +1099,42 @@ class DynamicAreaDefinition(object):
             return None
         return self.resolution[1]
 
+    def dump(self, filename=None):
+        """Export the known area parameters as YAML before freezing.
+
+        Use :func:`~pyresample.area_config.load_area_from_string` to read the YAML.
+
+        Args:
+            filename: Path to append to, or text stream to write to.
+
+        Returns:
+            The YAML string if no filename is provided.
+        """
+        projection = self._projection
+        if isinstance(projection, dict):
+            projection = {
+                key: value.item() if isinstance(value, np.generic) else value
+                for key, value in projection.items()
+            }
+        elif not isinstance(projection, (str, int)):
+            projection = CRS(projection).to_wkt()
+
+        definition = OrderedDict(description=self.description, projection=projection)
+        if None not in self.shape:
+            height, width = _numpy_values_to_native(self.shape)
+            definition['shape'] = OrderedDict(height=height, width=width)
+        if self.area_extent is not None:
+            definition['area_extent'] = _area_parameter_to_yaml('area_extent', self.area_extent)
+        if self.resolution is not None:
+            definition['resolution'] = _area_parameter_to_yaml('resolution', self.resolution)
+        if self.optimize_projection:
+            definition['optimize_projection'] = True
+
+        yaml_string = ordered_dump(
+            OrderedDict([(self.area_id, definition)]), Dumper=yaml.SafeDumper, default_flow_style=None
+        )
+        return _write_area_yaml(yaml_string, filename)
+
     def compute_domain(
             self,
             corners: Sequence,
@@ -2061,15 +2097,7 @@ class AreaDefinition(_ProjectionDefinition):
         res['area_extent'] = extent
 
         yml_str = ordered_dump(OrderedDict([(self.area_id, res)]), default_flow_style=None)
-
-        if filename is not None:
-            if hasattr(filename, 'write'):
-                filename.write(yml_str)
-            elif isinstance(filename, (str, Path)):
-                with open(filename, 'a') as fh:
-                    fh.write(yml_str)
-        else:
-            return yml_str
+        return _write_area_yaml(yml_str, filename)
 
     def create_areas_def_legacy(self):
         """Create area definition in legacy format."""
@@ -3118,6 +3146,26 @@ def ordered_dump(data, stream=None, Dumper=yaml.Dumper, **kwds):
 
     OrderedDumper.add_representer(OrderedDict, _dict_representer)
     return yaml.dump(data, stream, OrderedDumper, **kwds)
+
+
+def _write_area_yaml(yaml_string, filename):
+    if filename is None:
+        return yaml_string
+    if hasattr(filename, 'write'):
+        filename.write(yaml_string)
+    elif isinstance(filename, (str, Path)):
+        with open(filename, 'a') as stream:
+            stream.write(yaml_string)
+
+
+def _area_parameter_to_yaml(name, values):
+    if DataArray is not np.ndarray and isinstance(values, DataArray):
+        numeric_values = values.values.tolist()
+        units = values.attrs.get('units')
+        if units is not None:
+            return {name: numeric_values, 'units': units}
+        return numeric_values
+    return _numpy_values_to_native(values)
 
 
 def enclose_areas(*areas, area_id="joint-area"):
