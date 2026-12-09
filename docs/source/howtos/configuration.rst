@@ -148,10 +148,15 @@ Cache Resampling LUTs
 
 Whether or not resampling look-up tables (LUTs), the expensive intermediate
 arrays a resampler computes from the source and target geometries alone, are
-cached to disk as Zarr. At the time of writing this is only done by the
-gradient search resampler
+cached to disk as Zarr. At the time of writing this is only done in
+Pyresample by the gradient search resampler
 (:func:`~pyresample.gradient.create_gradient_search_resampler`) when
-resampling from an area to an area: the source pixel indices of each target
+resampling from an area to an area. Satpy caches the LUTs of its nearest
+neighbour and bilinear resamplers separately, as ``nn_lut-*.zarr`` and
+``bil_lut-*.zarr`` files directly in the ``cache_dir`` given to
+``Scene.resample``; that caching is not controlled by this option.
+
+For gradient search, the source pixel indices of each target
 pixel are cached, so the search is only done once for each pair of source and
 target areas. Source areas differing in resolution or extent, like the
 channels of different resolution of geostationary imagers, each get their own
