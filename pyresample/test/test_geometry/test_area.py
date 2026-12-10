@@ -821,6 +821,21 @@ class TestAreaDefinition:
             assert cols__ == exp_cols
             assert rows__ == exp_rows
 
+    def test_array_indices_at_interior_edges(self, create_test_area):
+        """Points on interior edges belong to the cell with the larger index."""
+        area = create_test_area("EPSG:4326", 5, 5, (-0.5, -4.5, 4.5, 0.5))
+        edges = np.array([0.5, 1.5, 2.5, 3.5])
+        cols, rows = area.get_array_indices_from_lonlat(edges, -edges[::-1])
+        np.testing.assert_array_equal(cols, [1, 2, 3, 4])
+        np.testing.assert_array_equal(rows, [4, 3, 2, 1])
+
+        # Use projection coordinates to avoid losing a unit of precision in PROJ.
+        neighbors = np.stack([np.nextafter(edges, 0), edges, np.nextafter(edges, np.inf)])
+        cols, rows = area.get_array_indices_from_projection_coordinates(neighbors, -neighbors[:, ::-1])
+        expected = np.array([[0, 1, 2, 3], [1, 2, 3, 4], [1, 2, 3, 4]])
+        np.testing.assert_array_equal(cols, expected)
+        np.testing.assert_array_equal(rows, expected[:, ::-1])
+
     def test_get_array_indices_from_lonlat(self, create_test_area):
         """Test the function get_array_indices_from_lonlat."""
         x_size = 2
