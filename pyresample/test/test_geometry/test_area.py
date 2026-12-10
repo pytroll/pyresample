@@ -1806,4 +1806,3 @@ def test_area_contains_geographic_and_antimeridian(create_test_area):
     assert (-175, 0) in antimeridian_area
     assert (175, 0) in antimeridian_area
     assert (0, 0) not in antimeridian_area
-
