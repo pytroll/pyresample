@@ -2549,6 +2549,38 @@ class AreaDefinition(_ProjectionDefinition):
         """Return projection Y coordinates."""
         return self.get_proj_vectors()[1]
 
+    def __contains__(self, point):
+        """Check if a point is inside the area extent.
+
+        Unlike :meth:`BaseDefinition.__contains__`, this projects the point into
+        the area's CRS and checks against :attr:`area_extent`, so it works even
+        when the area's corners fall off the Earth (for example full-disk
+        geostationary areas).
+        """
+        if isinstance(point, tuple):
+            lon, lat = point
+            if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+                raise ValueError(f"Illegal (lon, lat) coordinates: ({lon}, {lat})")
+        else:
+            lon = math.degrees(point.lon)
+            lat = math.degrees(point.lat)
+
+        crs = self.crs
+        x, y = Proj(crs)(lon, lat)
+        if not (np.isfinite(x) and np.isfinite(y)):
+            return False
+
+        x0, y0, x1, y1 = self.area_extent
+        x_min, x_max = min(x0, x1), max(x0, x1)
+        y_min, y_max = min(y0, y1), max(y0, y1)
+        if crs.is_geographic:
+            if x < x_min and x_max > 180.0:
+                x += 360.0
+            elif x > x_max and x_min < -180.0:
+                x -= 360.0
+
+        return bool(x_min <= x <= x_max and y_min <= y <= y_max)
+
     @property
     def outer_boundary_corners(self):
         """Return the lon,lat of the outer edges of the corner points."""

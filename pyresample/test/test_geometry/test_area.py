@@ -1772,3 +1772,37 @@ def test_dynamic_area_preserves_epsg_code():
     swath_def_to_freeze_on = SwathDefinition(None, None, attrs=dict(bounding_box=[[0, 20, 20, 0], [55, 55, 45, 45]]))
     res_area = area_def.freeze(swath_def_to_freeze_on)
     assert res_area.crs == CRS("epsg:3035")
+
+
+def test_area_contains_geostationary(create_test_area):
+    """Test point containment on a full-disk geostationary area with off-Earth corners."""
+    from pyresample.spherical_geometry import Coordinate
+
+    geos_area = create_test_area(
+        {"proj": "geos", "lon_0": 0.0, "h": 35785831.0, "a": 6378169.0, "b": 6356583.8, "units": "m"},
+        3712,
+        3712,
+        (-5570248.477339745, -5567248.074173927, 5567248.074173927, 5570248.477339745),
+    )
+    assert (0, 0) in geos_area
+    assert (10, 45) in geos_area
+    assert (180, 0) not in geos_area
+    assert (-90, 0) not in geos_area
+    assert (0, 89) not in geos_area
+    assert Coordinate(0, 0) in geos_area
+    assert Coordinate(180, 0) not in geos_area
+    with pytest.raises(ValueError, match="Illegal"):
+        _ = (0, 95) in geos_area
+
+
+def test_area_contains_geographic_and_antimeridian(create_test_area):
+    """Test point containment on geographic areas including antimeridian crossing."""
+    area = create_test_area("EPSG:4326", 10, 10, (-10.0, -10.0, 10.0, 10.0))
+    assert (0, 0) in area
+    assert (10, -10) in area
+    assert (20, 0) not in area
+
+    antimeridian_area = create_test_area("EPSG:4326", 10, 10, (170.0, -10.0, 190.0, 10.0))
+    assert (-175, 0) in antimeridian_area
+    assert (175, 0) in antimeridian_area
+    assert (0, 0) not in antimeridian_area
