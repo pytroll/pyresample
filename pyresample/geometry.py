@@ -1433,6 +1433,14 @@ class _ProjectionDefinition(BaseDefinition):
         return (self.height, self.width)
 
 
+def _coordinate_to_index(coordinate, size):
+    """Round clipped, nonnegative coordinates to integers with ties going up."""
+    coordinate = np.clip(coordinate, 0, size - 1)
+    # Adding exactly 0.5 also rounds its immediate predecessor up to 1.
+    half = np.nextafter(0.5, 0, dtype=coordinate.dtype)
+    return (coordinate + half).astype(int)
+
+
 def masked_ints(func):
     """Return masked integer arrays when returning array indices."""
     @wraps(func)
@@ -1443,10 +1451,8 @@ def masked_ints(func):
         epsilon = 0.02  # arbitrary buffer for floating point precision
         x_mask = ((x__ < -0.5 - epsilon) | (x__ > self.width - 0.5 + epsilon))
         y_mask = ((y__ < -0.5 - epsilon) | (y__ > self.height - 0.5 + epsilon))
-        x__ = np.clip(x__, 0, self.width - 1)
-        y__ = np.clip(y__, 0, self.height - 1)
-        x__ = np.round(x__).astype(int)
-        y__ = np.round(y__).astype(int)
+        x__ = _coordinate_to_index(x__, self.width)
+        y__ = _coordinate_to_index(y__, self.height)
 
         x_masked = np.ma.masked_array(x__, mask=x_mask, copy=False)
         y_masked = np.ma.masked_array(y__, mask=y_mask, copy=False)
@@ -2175,6 +2181,9 @@ class AreaDefinition(_ProjectionDefinition):
     def get_array_indices_from_lonlat(self, lon, lat):
         """Find the closest integer grid cell index for a given lon/lat.
 
+        When a coordinate is exactly halfway between two cells along an axis,
+        the larger index is returned for that axis.
+
         If lon,lat is a point, a ValueError is raised if it is outside the area
         domain. If lon,lat is a tuple of sequences of longitudes and latitudes,
         a tuple of masked arrays are returned. The masked values are the actual
@@ -2196,6 +2205,9 @@ class AreaDefinition(_ProjectionDefinition):
     @masked_ints
     def get_array_indices_from_projection_coordinates(self, xm, ym):
         """Find the closest integer grid cell index for a specified projection coordinate.
+
+        When a coordinate is exactly halfway between two cells along an axis,
+        the larger index is returned for that axis.
 
         If xm, ym is a point, a ValueError is raised if it is outside the area
         domain. If xm, ym is a tuple of sequences of projection coordinates, a
