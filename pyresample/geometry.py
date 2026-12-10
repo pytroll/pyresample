@@ -2571,8 +2571,8 @@ class AreaDefinition(_ProjectionDefinition):
             return False
 
         x0, y0, x1, y1 = self.area_extent
-        x_min, x_max = (x0, x1) if x0 <= x1 else (x1, x0)
-        y_min, y_max = (y0, y1) if y0 <= y1 else (y1, y0)
+        x_min, x_max = min(x0, x1), max(x0, x1)
+        y_min, y_max = min(y0, y1), max(y0, y1)
         if crs.is_geographic:
             if x < x_min and x_max > 180.0:
                 x += 360.0
