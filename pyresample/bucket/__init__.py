@@ -96,6 +96,8 @@ class BucketResampler(object):
     Bucket resampling is useful for calculating averages and hit-counts
     when aggregating data to coarser scale grids.
 
+    Source longitudes and latitudes can be NumPy or Dask arrays.
+
     Below are examples how to use the resampler.
 
     Read data using Satpy.  The resampling can also be done (apart from
@@ -178,8 +180,8 @@ class BucketResampler(object):
         LOG.info("Determine bucket resampling indices")
 
         # Transform source lons/lats to target projection coordinates x/y
-        lons = self.source_lons.ravel()
-        lats = self.source_lats.ravel()
+        lons = da.asarray(self.source_lons).ravel()
+        lats = da.asarray(self.source_lats).ravel().rechunk(lons.chunks)
         result = da.map_blocks(self._get_proj_coordinates, lons, lats,
                                meta=np.array((), dtype=lons.dtype),
                                dtype=lons.dtype,
