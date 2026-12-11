@@ -135,6 +135,24 @@ def test_get_bucket_indices(resampler):
     np.testing.assert_equal(y_idxs, np.array([465, 465, 459, 455]))
 
 
+@pytest.mark.parametrize(("lon_chunks", "lat_chunks"), [
+    (None, None),
+    (None, (1, 2)),
+    ((1, 2), None),
+    ((2, 2), (1, 2)),
+], ids=["numpy", "numpy-dask", "dask-numpy", "different-dask-chunks"])
+def test_bucket_indices_with_numpy_or_dask_coordinates(adef, lons, lats, lon_chunks, lat_chunks):
+    """Eager and chunked source coordinates put each point in the same target pixel."""
+    lons = lons.compute() if lon_chunks is None else lons.rechunk(lon_chunks)
+    lats = lats.compute() if lat_chunks is None else lats.rechunk(lat_chunks)
+    with dask.config.set(scheduler=CustomScheduler(max_computes=0)):
+        resampler = bucket.BucketResampler(adef, lons, lats)
+
+    x_idxs, y_idxs = da.compute(resampler.x_idxs, resampler.y_idxs)
+    np.testing.assert_array_equal(x_idxs, [1710, 1710, 1707, 1705])
+    np.testing.assert_array_equal(y_idxs, [465, 465, 459, 455])
+
+
 def test_get_bucket_indices_on_latlong():
     """Test calculation of array indices on latlong grid."""
     adef = create_area_def(
