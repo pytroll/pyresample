@@ -2358,7 +2358,7 @@ class AreaDefinition(_ProjectionDefinition):
                       "'get_array_indices_from_projection_coordinates' instead.", DeprecationWarning,
                       stacklevel=2)
 
-        return self.get_array_indices_from_projection_coordinates(self, xm, ym)
+        return self.get_array_indices_from_projection_coordinates(xm, ym)
 
     def get_area_extent_for_subset(
             self,
