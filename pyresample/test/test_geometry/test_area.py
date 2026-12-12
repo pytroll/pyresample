@@ -662,6 +662,15 @@ class TestAreaDefinition:
         np.testing.assert_allclose(lon__, lon_expect, rtol=0, atol=1e-7)
         np.testing.assert_allclose(lat__, lat_expect, rtol=0, atol=1e-7)
 
+    @pytest.mark.parametrize(("xm", "ym"), [(102.5, 22.5), ([102.5, 107.5], [22.5, 32.5])])
+    def test_get_xy_from_proj_coords(self, local_platee_caree_area, xm, ym):
+        """Check the deprecated projection lookup returns the same column and row indices."""
+        area = local_platee_caree_area
+        expected = area.get_array_indices_from_projection_coordinates(xm, ym)
+        with pytest.warns(DeprecationWarning, match="get_array_indices_from_projection_coordinates"):
+            result = area.get_xy_from_proj_coords(xm, ym)
+        np.testing.assert_equal(result, expected)
+
     @pytest.mark.parametrize("use_dask", [False, True])
     def test_get_proj_coords(self, laea_area, use_dask):
         """Test basic get_proj_coords usage."""
