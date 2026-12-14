@@ -156,19 +156,13 @@ neighbour and bilinear resamplers separately, as ``nn_lut-*.zarr`` and
 ``bil_lut-*.zarr`` files directly in the ``cache_dir`` given to
 ``Scene.resample``; that caching is not controlled by this option.
 
-For gradient search, the source pixel indices of each target
-pixel are cached, so the search is only done once for each pair of source and
-target areas. Source areas differing in resolution or extent, like the
-channels of different resolution of geostationary imagers, each get their own
-cache entry. The chunk size used (``PYTROLL_CHUNK_SIZE``) is also part of the
-cache key.
-
 The LUTs are stored in the ``resampling_luts`` subdirectory of ``cache_dir``
 (see above), in a separate subdirectory for each resampler and cache format
-version. The first time a LUT is needed, it is computed for the whole target
-area and written to disk during the resampler's ``precompute`` step. Later
-uses read it lazily. The cached gradient search indices take up to 16 bytes
-per target pixel.
+version. What is cached, when it is computed and how much disk space it takes
+depend on the resampler and the options passed to it. See the documentation of
+each resampler, for gradient search
+:meth:`ResampleBlocksGradientSearchResampler.precompute
+<pyresample.gradient.ResampleBlocksGradientSearchResampler.precompute>`.
 
 Passing ``cache_dir`` to a resampler's ``resample`` or
 ``precompute`` method, as Satpy does with ``scn.resample(..., cache_dir=...)``,

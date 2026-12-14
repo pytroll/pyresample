@@ -297,6 +297,14 @@ class ResampleBlocksGradientSearchResampler(BaseResampler):
         ``cache_resampling_luts`` configuration option is set, in which case the ``cache_dir`` of
         ``pyresample.config`` is used.
 
+        The cache holds the source pixel indices of each target pixel, so the search is only done
+        once for each pair of source and target areas. Source areas differing in resolution or
+        extent, like the channels of different resolution of geostationary imagers, each get their
+        own cache entry. The chunk size used (``PYTROLL_CHUNK_SIZE``) is also part of the cache key.
+        The first time the indices are needed, they are computed for the whole target area and
+        written to the cache by this method. Later uses read them lazily. The cached indices take up
+        to 16 bytes per target pixel.
+
         Args:
             cache_dir: Directory to cache the indices in. Overrides the ``cache_resampling_luts``
                 and ``cache_dir`` configuration options.
