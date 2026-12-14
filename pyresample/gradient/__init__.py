@@ -302,43 +302,60 @@ class ResampleBlocksGradientSearchResampler(BaseResampler):
                 and ``cache_dir`` configuration options.
             kwargs: Ignored.
         """
+        if self.indices_xy is not None:
+            return
+        chunk_size = (2, CHUNK_SIZE, CHUNK_SIZE)
+        # Only area-to-area resampling is cached, as swath geometries usually change from one
+        # dataset to the next.
+        cache = _get_indices_cache(cache_dir) if is_area_to_area(self.source_geo_def, self.target_geo_def) else None
+        if cache is not None:
+            key, chunks = self._get_cache_key(chunk_size)
+            self.indices_xy = self._load_cached_indices(cache, key, chunks)
         if self.indices_xy is None:
-            chunk_size = (2, CHUNK_SIZE, CHUNK_SIZE)
-            cache = _get_indices_cache(cache_dir)
-            if cache is not None and is_area_to_area(self.source_geo_def, self.target_geo_def):
-                self.indices_xy = self._get_cached_indices(cache, chunk_size)
-            else:
-                self.indices_xy = self._get_indices(chunk_size)
+            indices_xy = self._get_indices(chunk_size)
+            if cache is not None:
+                indices_xy = self._cache_indices(cache, key, chunks, indices_xy)
+            self.indices_xy = indices_xy
 
     def _get_indices(self, chunk_size: tuple[int, int, int]) -> da.Array:
         return resample_blocks(gradient_resampler_indices_block,
                                self.source_geo_def, [], self.target_geo_def,
                                chunk_size=chunk_size, dtype=float)
 
-    def _get_cached_indices(self, cache: ZarrCache, chunk_size: tuple[int, int, int]) -> da.Array:
-        """Get the indices from the on-disk cache, computing and caching them first if needed.
+    def _get_cache_key(self, chunk_size: tuple[int, int, int]) -> tuple[str, tuple[tuple[int, ...], ...]]:
+        """Get the cache key of the indices and the target block layout it depends on.
 
-        Only area-to-area resampling is cached, as swath geometries usually change from one
-        dataset to the next. The source is cropped per target block, so the block layout is
-        part of the key too, which keeps the cached indices identical to uncached ones.
+        The source is cropped per target block, so the block layout is part of the key,
+        which keeps the cached indices identical to uncached ones.
         """
         source_area = cast(AreaDefinition, self.source_geo_def)
         target_area = cast(AreaDefinition, self.target_geo_def)
         chunks, _ = _normalize_chunks_for_area(target_area, chunk_size, float)
-        key = hash_cache_key(source_area, target_area, chunks)
+        return hash_cache_key(source_area, target_area, chunks), chunks
+
+    @staticmethod
+    def _load_cached_indices(cache: ZarrCache, key: str, chunks: tuple[tuple[int, ...], ...]) -> da.Array | None:
+        """Load the indices lazily from the cache, or return ``None`` if they are not cached."""
         cached = cache.load(key, chunks={"indices_xy": chunks})
+        return None if cached is None else cached["indices_xy"]
+
+    def _cache_indices(self, cache: ZarrCache, key: str, chunks: tuple[tuple[int, ...], ...],
+                       indices_xy: da.Array) -> da.Array:
+        """Compute and cache the indices, returning them lazily read back from the cache.
+
+        If the cached indices can't be read back, the given uncached indices are returned.
+        """
+        logger.info("Computing and caching gradient search indices to %s", cache.get_path(key))
+        description = {"source_area": _describe_area(cast(AreaDefinition, self.source_geo_def)),
+                       "target_area": _describe_area(cast(AreaDefinition, self.target_geo_def)),
+                       "chunks": [list(dim_chunks) for dim_chunks in chunks]}
+        cache.save(key, {"indices_xy": indices_xy}, description=description)
+        cached = self._load_cached_indices(cache, key, chunks)
         if cached is None:
-            logger.info("Computing and caching gradient search indices to %s", cache.get_path(key))
-            description = {"source_area": _describe_area(source_area),
-                           "target_area": _describe_area(target_area),
-                           "chunks": [list(dim_chunks) for dim_chunks in chunks]}
-            cache.save(key, {"indices_xy": self._get_indices(chunk_size)}, description=description)
-            cached = cache.load(key, chunks={"indices_xy": chunks})
-            if cached is None:
-                logger.warning("Can't read the gradient search indices just cached to %s, "
-                               "using uncached indices", cache.get_path(key))
-                return self._get_indices(chunk_size)
-        return cached["indices_xy"]
+            logger.warning("Can't read the gradient search indices just cached to %s, "
+                           "using uncached indices", cache.get_path(key))
+            return indices_xy
+        return cached
 
     @ensure_data_array
     def compute(self, data: xr.DataArray, method: str = "bilinear", cache_id: Any = None,

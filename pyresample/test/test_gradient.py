@@ -21,6 +21,7 @@
 # with this program.  If not, see <http://www.gnu.org/licenses/>.
 """Tests for the gradien search resampling."""
 
+import logging
 import unittest
 import warnings
 from unittest import mock
@@ -809,6 +810,23 @@ class TestIndicesCaching:
 
         assert len(self._cache_entries(kwarg_dir)) == 1
         assert not self._cache_entries(config_dir)
+
+    def test_unreadable_cache_falls_back_to_uncached_indices(self, src_area, dst_area, data, tmp_path, caplog):
+        from pyresample._caching import ZarrCache
+        from pyresample.gradient import ResampleBlocksGradientSearchResampler
+
+        expected = self._resample(src_area, dst_area, data)
+        get_indices = ResampleBlocksGradientSearchResampler._get_indices
+        with mock.patch.object(ZarrCache, "load", return_value=None), \
+                mock.patch.object(ResampleBlocksGradientSearchResampler, "_get_indices", autospec=True,
+                                  side_effect=get_indices) as get_indices_mock, \
+                caplog.at_level(logging.WARNING, logger="pyresample.gradient"):
+            result = self._resample(src_area, dst_area, data, cache_dir=tmp_path)
+
+        assert len(self._cache_entries(tmp_path)) == 1
+        assert get_indices_mock.call_count == 1
+        assert "using uncached indices" in caplog.text
+        np.testing.assert_array_equal(result, expected)
 
     def test_cache_dir_kwarg_with_swath_source_is_not_cached(self, dst_area, tmp_path):
         lons, lats = np.meshgrid(np.linspace(0, 20, 50), np.linspace(45, 66, 50))
