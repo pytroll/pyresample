@@ -170,7 +170,7 @@ area and written to disk during the resampler's ``precompute`` step. Later
 uses read it lazily. The cached gradient search indices take up to 16 bytes
 per target pixel.
 
-Passing ``cache_dir`` to the gradient search resampler's ``resample`` or
+Passing ``cache_dir`` to a resampler's ``resample`` or
 ``precompute`` method, as Satpy does with ``scn.resample(..., cache_dir=...)``,
 overrides this option and the configured ``cache_dir``: the LUTs are then
 cached in the ``resampling_luts`` subdirectory of the given directory even if
