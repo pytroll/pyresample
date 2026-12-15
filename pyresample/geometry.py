@@ -2044,16 +2044,11 @@ class AreaDefinition(_ProjectionDefinition):
         Returns:
             If file is None returns yaml str
         """
-        if self.crs.to_epsg() is not None:
-            proj_dict = {'EPSG': self.crs.to_epsg()}
-        else:
-            with ignore_pyproj_proj_warnings():
-                proj_dict = self.crs.to_dict()
+        projection, units = _crs_to_yaml_projection(self.crs)
 
         res = OrderedDict(description=self.description,
-                          projection=OrderedDict(proj_dict),
+                          projection=projection,
                           shape=OrderedDict([('height', self.height), ('width', self.width)]))
-        units = res['projection'].pop('units', None)
         extent = OrderedDict([('lower_left_xy', _numpy_values_to_native(self.area_extent[:2])),
                               ('upper_right_xy', _numpy_values_to_native(self.area_extent[2:]))])
         if units is not None:
@@ -3157,6 +3152,56 @@ def enclose_areas(*areas, area_id="joint-area"):
         projection=first.crs,
         area_extent=largest_extent,
         resolution=first.resolution)
+
+
+def _crs_matches_input(crs: CRS, proj_input: object) -> bool:
+    """Return True if ``proj_input`` reconstructs a CRS equal to ``crs``."""
+    try:
+        return CRS.from_user_input(proj_input) == crs
+    except CRSError:
+        return False
+
+
+def _proj_dict_to_yaml_projection(crs: CRS) -> tuple[OrderedDict | None, str | None]:
+    """Return a lossless PROJ dict and optional extent units, or ``(None, None)``."""
+    try:
+        with ignore_pyproj_proj_warnings():
+            proj_dict = crs.to_dict()
+    except CRSError:
+        return None, None
+    if not proj_dict:
+        return None, None
+    proj_no_units = OrderedDict(proj_dict)
+    units = proj_no_units.pop('units', None)
+    if _crs_matches_input(crs, proj_no_units):
+        return proj_no_units, units
+    if _crs_matches_input(crs, proj_dict):
+        return OrderedDict(proj_dict), None
+    return None, None
+
+
+def _crs_to_yaml_projection(crs: CRS) -> tuple[OrderedDict | str, str | None]:
+    """Serialize ``crs`` for YAML dumping without losing CRS information.
+
+    Preserves the ``{"EPSG": <code>}`` and PROJ-dict YAML representations when
+    they round-trip to an equal :class:`pyproj.crs.CRS`. Otherwise falls back to
+    an ``"<AUTHORITY>:<CODE>"`` identifier or WKT2 string.
+    """
+    epsg = crs.to_epsg()
+    if epsg is not None and _crs_matches_input(crs, f'EPSG:{epsg}'):
+        return OrderedDict([('EPSG', epsg)]), None
+
+    proj_dict, units = _proj_dict_to_yaml_projection(crs)
+    if proj_dict is not None:
+        return proj_dict, units
+
+    authority = crs.to_authority()
+    if authority is not None:
+        auth_str = f'{authority[0]}:{authority[1]}'
+        if _crs_matches_input(crs, auth_str):
+            return auth_str, None
+
+    return crs.to_wkt(), None
 
 
 def _numpy_values_to_native(values):
