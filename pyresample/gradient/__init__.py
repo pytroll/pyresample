@@ -57,7 +57,9 @@ Gradients: TypeAlias = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 
 # Bump the version whenever the gradient search or the layout of the cached indices changes.
 # test_gradient.py::TestIndicesCaching::test_indices_are_pinned_to_cache_version enforces this.
-_INDICES_CACHE = ZarrCache("gradient_search_indices", version=1)
+_CACHE_NAMESPACE = "gradient_search_indices"
+_CACHE_VERSION = 1
+_INDICES_CACHE = ZarrCache(_CACHE_NAMESPACE, version=_CACHE_VERSION)
 
 
 def GradientSearchResampler(source_geo_def: GeometryDefinition,
@@ -260,7 +262,7 @@ def _get_indices_cache(cache_dir: str | os.PathLike[str] | None = None) -> ZarrC
     A given *cache_dir* enables caching to that directory regardless of the configuration.
     """
     if cache_dir:
-        return ZarrCache(_INDICES_CACHE.namespace, version=_INDICES_CACHE.version, cache_dir=cache_dir)
+        return ZarrCache(_CACHE_NAMESPACE, version=_CACHE_VERSION, cache_dir=cache_dir)
     if ZarrCache.is_enabled():
         return _INDICES_CACHE
     return None
