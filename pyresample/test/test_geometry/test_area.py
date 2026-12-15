@@ -1523,6 +1523,21 @@ def test_enclose_areas(create_test_area):
 class TestAreaDefGetAreaSlices:
     """Test AreaDefinition's get_area_slices."""
 
+    def test_get_area_slices_aligned_subset(self, geos_src_area):
+        """Slicing a source area and cropping around the result should recover the same pixels."""
+        rows, cols = slice(54, 822), slice(1461, 2485)
+        subset = geos_src_area[rows, cols]
+
+        assert geos_src_area.get_area_slices(subset) == (cols, rows)
+        assert geos_src_area.crop_around(subset).shape == subset.shape
+
+    def test_get_area_slices_partial_pixels(self, create_test_area):
+        """Keep partially covered pixels at both ends of each slice."""
+        source = create_test_area("EPSG:4326", 6, 6, (0, 0, 6, 6))
+        target = create_test_area(source.crs, 2, 2, (1.9, 1.1, 4.1, 3.1))
+
+        assert source.get_area_slices(target) == (slice(1, 5), slice(2, 5))
+
     def test_get_area_slices_geos_subset(self, geos_src_area, create_test_area):
         """Check area slicing."""
         area_def = geos_src_area
