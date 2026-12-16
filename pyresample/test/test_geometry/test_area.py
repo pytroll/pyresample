@@ -1860,7 +1860,7 @@ class TestAreaDefGetAreaSlices:
         crop_area = create_test_area({'proj': 'latlong'},
                                      100, 100,
                                      (15.9689, 58.5284, 16.4346, 58.6995))
-        cache_glob = str(tmp_path / "geometry_slices_v1" / "*.json")
+        cache_glob = str(tmp_path / "geometry_slices_v2" / "*.json")
         with pyresample.config.set(cache_dir=tmp_path, cache_geometry_slices=cache_slices):
             assert len(glob(cache_glob)) == 0
             slice_x, slice_y = src_area.get_area_slices(crop_area)

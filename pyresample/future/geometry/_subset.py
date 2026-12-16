@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 PIXEL_EDGE_TOLERANCE = 1e-3
 
 
-@cache_to_json_if("cache_geometry_slices")
+@cache_to_json_if("cache_geometry_slices", cache_version=2)
 def get_area_slices(
         src_area: AreaDefinition,
         area_to_cover: AreaDefinition,
