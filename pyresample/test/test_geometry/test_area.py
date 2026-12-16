@@ -14,6 +14,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 """Test AreaDefinition objects."""
 import io
+import itertools
 import sys
 from glob import glob
 from unittest.mock import patch
@@ -1664,6 +1665,69 @@ class TestAreaDefGetAreaSlices:
         slice_cols, slice_lines = src_area.get_area_slices(cropped_area)
         assert slice_lines == expected_slice_lines
         assert slice_cols == expected_slice_cols
+
+    @pytest.mark.parametrize(
+        "src_extent",
+        [
+            (0.0, 0.0, 10.0, 10.0),
+            # Pixel edges that can't be represented exactly
+            (-5570248.477339745, -5561247.267842293, 5567248.074173927, 5570248.477339745),
+            # Flipped in the X, Y, and both directions
+            (10.0, 0.0, 0.0, 10.0),
+            (0.0, 10.0, 10.0, 0.0),
+            (10.0, 10.0, 0.0, 0.0),
+        ]
+    )
+    def test_same_crs_aligned_crop(self, create_test_area, src_extent):
+        """Test that cropping along pixel edges doesn't include any extra pixels."""
+        size = 10
+        src_area = create_test_area({"proj": "lcc", "lat_1": 25.0, "lat_2": 25.0}, size, size, src_extent)
+        for start, stop in itertools.combinations(range(size + 1), 2):
+            x_slice = slice(start, stop)
+            y_slice = slice(size - stop, size - start)
+            cropped_area = src_area[y_slice, x_slice]
+            assert src_area.get_area_slices(cropped_area) == (x_slice, y_slice)
+
+    @pytest.mark.parametrize(
+        ("xmin", "xmax", "exp_slice"),
+        [
+            (3.0, 6.0, slice(3, 6)),
+            # Any real overlap includes the whole pixel
+            (2.99, 6.01, slice(2, 7)),
+            (3.99, 5.01, slice(3, 6)),
+            (4.2, 4.4, slice(4, 5)),
+            # Floating point error does not
+            (3.0 - 1e-9, 6.0 + 1e-9, slice(3, 6)),
+            (3.0 + 1e-9, 6.0 - 1e-9, slice(3, 6)),
+            # Much smaller than a pixel and on top of a pixel edge
+            (4.0 - 1e-5, 4.0 + 1e-5, slice(4, 5)),
+            # Extending past the source area
+            (-5.0, 2.0, slice(0, 2)),
+            (7.0, 15.0, slice(7, 10)),
+            (-5.0, 15.0, slice(0, 10)),
+        ]
+    )
+    def test_same_crs_partial_pixels(self, create_test_area, xmin, xmax, exp_slice):
+        """Test which pixels are included when the extents are not exactly on pixel edges."""
+        src_area = create_test_area("EPSG:4326", 10, 10, (0.0, 0.0, 10.0, 10.0))
+        area_to_cover = create_test_area("EPSG:4326", 5, 5, (xmin, 10.0 - xmax, xmax, 10.0 - xmin))
+        slice_x, slice_y = src_area.get_area_slices(area_to_cover)
+        assert slice_x == exp_slice
+        assert slice_y == exp_slice
+        assert isinstance(slice_x.start, int)
+        assert isinstance(slice_x.stop, int)
+
+    @pytest.mark.parametrize("size", [10, 11])
+    @pytest.mark.parametrize("num_sizes", [-3, -1, 1, 3])
+    @pytest.mark.parametrize("axis", ["x", "y"])
+    def test_same_crs_no_overlap(self, create_test_area, size, num_sizes, axis):
+        """Test that areas that only touch (1 size away) or are completely separate can't be sliced."""
+        x_shift = num_sizes * size if axis == "x" else 0
+        y_shift = num_sizes * size if axis == "y" else 0
+        src_area = create_test_area("EPSG:4326", size, size, (0, 0, size, size))
+        other_area = create_test_area("EPSG:4326", size, size, (x_shift, y_shift, size + x_shift, size + y_shift))
+        with pytest.raises(NotImplementedError):
+            src_area.get_area_slices(other_area)
 
     def test_non_geos_can_be_cropped(self, create_test_area):
         """Test that non-geos areas can be cropped also."""

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Iterable
 
 import numpy as np
 
@@ -16,6 +16,10 @@ from pyresample.utils import check_slice_orientation
 
 if TYPE_CHECKING:
     from pyresample import AreaDefinition
+
+# How far, in pixels, an extent can reach into a pixel without that pixel being
+# included in a slice. Keeps floating point error from adding extra pixels.
+PIXEL_EDGE_TOLERANCE = 1e-3
 
 
 @cache_to_json_if("cache_geometry_slices")
@@ -36,14 +40,8 @@ def get_area_slices(
     if proj_def_to_cover == proj_def:
         logger.debug('Projections for data and slice areas are identical: %s',
                      proj_def_to_cover)
-        # Get slice parameters
         xstart, xstop, ystart, ystop = _get_slice_starts_stops(src_area, area_to_cover)
-
-        x_slice = check_slice_orientation(slice(xstart, xstop))
-        y_slice = check_slice_orientation(slice(ystart, ystop))
-        x_slice = _ensure_integer_slice(x_slice)
-        y_slice = _ensure_integer_slice(y_slice)
-        return x_slice, y_slice
+        return slice(xstart, xstop), slice(ystart, ystop)
 
     data_boundary = _get_area_boundary(src_area)
     area_boundary = _get_area_boundary(area_to_cover)
@@ -77,22 +75,29 @@ def _get_slice_starts_stops(src_area, area_to_cover):
     """Get x and y start and stop points for slicing."""
     llx, lly, urx, ury = area_to_cover.area_extent
     x, y = src_area.get_array_coordinates_from_projection_coordinates([llx, urx], [lly, ury])
-
-    # we use `round` because we want the *exterior* of the pixels to contain the area_to_cover's area extent.
-    if (src_area.area_extent[0] > src_area.area_extent[2]) ^ (llx > urx):
-        xstart = max(0, round(x[1]))
-        xstop = min(src_area.width, round(x[0]) + 1)
-    else:
-        xstart = max(0, round(x[0]))
-        xstop = min(src_area.width, round(x[1]) + 1)
-    if (src_area.area_extent[1] > src_area.area_extent[3]) ^ (lly > ury):
-        ystart = max(0, round(y[0]))
-        ystop = min(src_area.height, round(y[1]) + 1)
-    else:
-        ystart = max(0, round(y[1]))
-        ystop = min(src_area.height, round(y[0]) + 1)
-
+    xstart, xstop = _get_start_stop(x, src_area.width)
+    ystart, ystop = _get_start_stop(y, src_area.height)
     return xstart, xstop, ystart, ystop
+
+
+def _get_start_stop(bounds: Iterable[float], size: int) -> tuple[int, int]:
+    """Get start and stop of the pixels overlapping the range between two array coordinates.
+
+    The coordinates can be in any order as either area may be flipped.
+    """
+    # Array coordinates are whole numbers at pixel centers. Add 0.5 so they are whole numbers at pixel edges.
+    start = math.floor(min(bounds) + 0.5 + PIXEL_EDGE_TOLERANCE)
+    stop = math.ceil(max(bounds) + 0.5 - PIXEL_EDGE_TOLERANCE)
+    # A range smaller than the tolerance is still inside a pixel
+    stop = max(stop, start + 1)
+
+    start = max(start, 0)
+    stop = min(stop, size)
+    if start >= stop:
+        logger.debug('Cannot determine appropriate slicing. '
+                     "Data and projection area do not overlap.")
+        raise NotImplementedError
+    return start, stop
 
 
 def _get_area_boundary(area_to_cover: AreaDefinition) -> Boundary:
