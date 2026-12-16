@@ -1296,6 +1296,30 @@ class TestMakeSliceDivisible:
         res = _make_slice_divisible(sli, 1000, factor=factor)
         assert (res.stop - res.start) % factor == 0
 
+    @pytest.mark.parametrize(
+        ("sli", "max_size", "factor", "exp_slice"),
+        [
+            # Extend the end
+            (slice(2, 5), 10, 2, slice(2, 6)),
+            (slice(0, 9), 10, 2, slice(0, 10)),
+            # Extend the start when there is no room at the end
+            (slice(5, 10), 10, 2, slice(4, 10)),
+            # Extend both
+            (slice(8, 17), 20, 8, slice(4, 20)),
+            (slice(1, 10), 12, 4, slice(0, 12)),
+            # No room on either side
+            (slice(0, 9), 9, 2, slice(0, 8)),
+            (slice(1, 10), 10, 4, slice(1, 9)),
+            # Can't ever be divisible
+            (slice(0, 2), 3, 4, slice(0, 2)),
+        ]
+    )
+    def test_make_slice_divisible_limits(self, sli, max_size, factor, exp_slice):
+        """Test that divisible slices stay inside the array and keep as much of the original as possible."""
+        from pyresample.future.geometry._subset import _make_slice_divisible
+
+        assert _make_slice_divisible(sli, max_size, factor=factor) == exp_slice
+
 
 def assert_np_dict_allclose(dict1, dict2):
     """Check allclose on dicts."""
@@ -1728,6 +1752,23 @@ class TestAreaDefGetAreaSlices:
         other_area = create_test_area("EPSG:4326", size, size, (x_shift, y_shift, size + x_shift, size + y_shift))
         with pytest.raises(NotImplementedError):
             src_area.get_area_slices(other_area)
+
+    @pytest.mark.parametrize("crop_crs", ["EPSG:4326", "EPSG:4269"])
+    @pytest.mark.parametrize("factor", [2, 4])
+    def test_shape_divisible_by(self, create_test_area, crop_crs, factor):
+        """Test that the sliced shape is divisible for both identical and different projections."""
+        src_area = create_test_area("EPSG:4326", 20, 20, (0.0, 0.0, 20.0, 20.0))
+        area_to_cover = create_test_area(crop_crs, 5, 5, (14.5, 1.5, 18.5, 6.5))
+        slice_x, slice_y = src_area.get_area_slices(area_to_cover)
+        assert (slice_x.stop - slice_x.start) % factor != 0
+        div_slice_x, div_slice_y = src_area.get_area_slices(area_to_cover, shape_divisible_by=factor)
+        assert div_slice_x.start <= slice_x.start
+        assert div_slice_x.stop >= slice_x.stop
+        assert div_slice_y.start <= slice_y.start
+        assert div_slice_y.stop >= slice_y.stop
+        sliced_shape = src_area[div_slice_y, div_slice_x].shape
+        assert sliced_shape[0] % factor == 0
+        assert sliced_shape[1] % factor == 0
 
     def test_non_geos_can_be_cropped(self, create_test_area):
         """Test that non-geos areas can be cropped also."""
