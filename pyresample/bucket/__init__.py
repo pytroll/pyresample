@@ -287,7 +287,7 @@ class BucketResampler(object):
             dtype=np.float64)
 
         statistics = self._mask_bins_with_nan_if_not_skipna(
-            skipna, data, self.target_area.size, statistics.ravel(), np.nan)
+            skipna, np.isnan(data), self.target_area.size, statistics.ravel(), np.nan)
         return statistics.reshape(out_shape)
 
     def get_min(self, data, fill_value=np.nan, skipna=True):
