@@ -110,7 +110,7 @@ def _object_hook(obj: object) -> Any:
     return obj
 
 
-def cache_to_json_if(cache_config_key: str) -> Callable:
+def cache_to_json_if(cache_config_key: str, cache_version: int = 1) -> Callable:
     """Decorate a function and cache the results to a JSON file on disk.
 
     This caching only happens if the ``pyresample.config`` boolean value for
@@ -119,9 +119,13 @@ def cache_to_json_if(cache_config_key: str) -> Callable:
     decorator does not limit how many items can be cached and does not clear
     out old entries. It is up to the user to manage the size of the cache.
 
+    The ``cache_version`` should be increased when the decorated function
+    starts returning different results for the same arguments so that results
+    cached by older versions of pyresample are not used.
+
     """
     def _decorator(func: Callable) -> Callable:
-        zarr_cacher = JSONCacheHelper(func, cache_config_key)
+        zarr_cacher = JSONCacheHelper(func, cache_config_key, cache_version=cache_version)
         wrapper = update_wrapper(zarr_cacher, func)
         return wrapper
 
