@@ -149,3 +149,30 @@ def _geos_area2():
                               200, 200,
                               (5550000.0, 5550000.0, -5550000.0, -5550000.0))
     return src_area
+
+
+@pytest.mark.parametrize("as_str", [True, False])
+def test_cache_directory_is_turned_into_a_zarr_cache_factory(area_def_lcc_conus_1km, tmp_path, as_str):
+    """Test that a directory given as cache is used through a Zarr cache factory."""
+    from pyresample.cache import ZarrCacheFactory
+
+    cache_dir = str(tmp_path) if as_str else tmp_path
+    rs = FakeResampler(area_def_lcc_conus_1km, area_def_lcc_conus_1km, cache=cache_dir)
+
+    assert isinstance(rs.cache, ZarrCacheFactory)
+    assert rs.cache.cache_dir == cache_dir
+
+
+@pytest.mark.parametrize("cache", [None, lf("_cache_factory")])
+def test_cache_factory_is_kept(area_def_lcc_conus_1km, cache):
+    """Test that a cache factory, or no cache, is stored as given."""
+    rs = FakeResampler(area_def_lcc_conus_1km, area_def_lcc_conus_1km, cache=cache)
+
+    assert rs.cache is cache
+
+
+@pytest.fixture
+def _cache_factory(tmp_path):
+    from pyresample.cache import ZarrCacheFactory
+
+    return ZarrCacheFactory(tmp_path)
