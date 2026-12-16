@@ -220,6 +220,17 @@ def test_get_sum_skipna_fillvalue_empty_bucket_value(resampler, skipna, fill_val
     assert np.count_nonzero(_get_invalid_mask(result, empty_bucket_value)) == n_bkt_with_empty_value
 
 
+@pytest.mark.parametrize("skipna", [True, False])
+def test_get_sum_mixed_missing_values(resampler, skipna):
+    """Recognize NaNs even when the input also uses a finite fill value."""
+    data = da.from_array(np.array([[2., np.nan], [5., -1.]]), chunks=CHUNKS)
+    result = _get_sum_result(resampler, data, fill_value=-1, skipna=skipna, empty_bucket_value=99)
+
+    # The first two samples share a bucket. The other two are separate.
+    expected = [2., 5.] if skipna else [-1., -1., 5.]
+    np.testing.assert_array_equal(np.sort(result[result != 99]), expected)
+
+
 def test_get_count(resampler):
     """Test drop-in-a-bucket sum."""
     with dask.config.set(scheduler=CustomScheduler(max_computes=0)):

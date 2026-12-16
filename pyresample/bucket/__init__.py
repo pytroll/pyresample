@@ -239,8 +239,10 @@ class BucketResampler(object):
             data = data.data
         data = data.ravel()
 
-        # Remove fill_values values from the data when used as weights
+        # A finite fill value can coexist with NaNs in the same swath.
         invalid_mask = _get_invalid_mask(data, fill_value)
+        if not np.isnan(fill_value):
+            invalid_mask = invalid_mask | np.isnan(data)
         weights = da.where(invalid_mask, 0, data)
 
         # Rechunk indices to match the data chunking
@@ -253,17 +255,16 @@ class BucketResampler(object):
                                weights=weights, density=False)
 
         # TODO remove following line in favour of weights = data when dask histogram bug (issue #6935) is fixed
-        sums = self._mask_bins_with_nan_if_not_skipna(skipna, data, out_size, sums, fill_value)
+        sums = self._mask_bins_with_nan_if_not_skipna(skipna, invalid_mask, out_size, sums, fill_value)
 
         if empty_bucket_value != 0:
             sums = da.where(sums == 0, empty_bucket_value, sums)
 
         return sums.reshape(self.target_area.shape)
 
-    def _mask_bins_with_nan_if_not_skipna(self, skipna, data, out_size, statistic, fill_value):
+    def _mask_bins_with_nan_if_not_skipna(self, skipna, invalid_mask, out_size, statistic, fill_value):
         if not skipna:
-            missing_val = _get_invalid_mask(data, fill_value)
-            missing_val_bins, _ = da.histogram(self.idxs[missing_val], bins=out_size,
+            missing_val_bins, _ = da.histogram(self.idxs[invalid_mask], bins=out_size,
                                                range=(0, out_size))
             statistic = da.where(missing_val_bins > 0, fill_value, statistic)
         return statistic
@@ -286,7 +287,7 @@ class BucketResampler(object):
             dtype=np.float64)
 
         statistics = self._mask_bins_with_nan_if_not_skipna(
-            skipna, data, self.target_area.size, statistics.ravel(), np.nan)
+            skipna, np.isnan(data), self.target_area.size, statistics.ravel(), np.nan)
         return statistics.reshape(out_shape)
 
     def get_min(self, data, fill_value=np.nan, skipna=True):
