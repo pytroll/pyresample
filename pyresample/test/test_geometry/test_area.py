@@ -1649,6 +1649,34 @@ class TestAreaDefGetAreaSlices:
             assert slice_x == slice(46, 3667, None)
             assert slice_y == slice(56, 3659, None)
 
+    @pytest.mark.parametrize(
+        ("first_col", "first_row"),
+        [
+            (3684, 1244),  # https://github.com/ssec/polar2grid/issues/691
+            (3500, 4500),
+            (5500, 1500),
+            (6500, 2500),
+        ]
+    )
+    def test_get_area_slices_geos_sector_edges(self, create_test_area, first_col, first_row):
+        """Test that nothing is cropped from a geostationary sector that is completely inside the other area.
+
+        The sector's corners are converted to lon/lats and back, which can put any of them slightly outside
+        of the sector. If those are considered invalid then almost all of the sector gets cropped.
+        """
+        size = 1000
+        pixel_size = 1002.0086
+        xmin = -5434894.885 + first_col * pixel_size
+        ymax = 5434894.885 - first_row * pixel_size
+        src_area = create_test_area(
+            {"proj": "geos", "lon_0": -75.0, "h": 35786023.0, "sweep": "x", "ellps": "GRS80", "units": "m"},
+            size, size,
+            (xmin, ymax - size * pixel_size, xmin + size * pixel_size, ymax))
+        area_to_cover = create_test_area("EPSG:4326", 1000, 700, (-130.0, -10.0, -30.0, 60.0))
+        slice_x, slice_y = src_area.get_area_slices(area_to_cover)
+        assert slice_x == slice(0, size)
+        assert slice_y == slice(0, size)
+
     def test_get_area_slices_nongeos(self, create_test_area):
         """Check area slicing for non-geos projections."""
         x_size = 3712
