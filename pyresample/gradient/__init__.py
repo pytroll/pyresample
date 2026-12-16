@@ -38,7 +38,7 @@ import xarray as xr
 from shapely.geometry import Polygon
 
 from pyresample import CHUNK_SIZE
-from pyresample._caching import ZarrCache, hash_cache_key
+from pyresample._caching import CacheFactory, LUTCache, get_lut_cache, hash_cache_key
 from pyresample.geometry import (
     AreaDefinition,
     CoordinateDefinition,
@@ -58,8 +58,7 @@ Gradients: TypeAlias = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 # Bump the version whenever the gradient search or the layout of the cached indices changes.
 # test_gradient.py::TestIndicesCaching::test_indices_are_pinned_to_cache_version enforces this.
 _CACHE_NAMESPACE = "gradient_search_indices"
-_CACHE_VERSION = 1
-_INDICES_CACHE = ZarrCache(_CACHE_NAMESPACE, version=_CACHE_VERSION)
+_CACHE_VERSION = "1"
 
 
 def GradientSearchResampler(source_geo_def: GeometryDefinition,
@@ -256,18 +255,6 @@ def ensure_data_array(func: Callable[..., xr.DataArray]) -> Callable[..., xr.Dat
     return wrapper
 
 
-def _get_indices_cache(cache_dir: str | os.PathLike[str] | None = None) -> ZarrCache | None:
-    """Get the cache for the indices, or ``None`` if the indices should not be cached.
-
-    A given *cache_dir* enables caching to that directory regardless of the configuration.
-    """
-    if cache_dir:
-        return ZarrCache(_CACHE_NAMESPACE, version=_CACHE_VERSION, cache_dir=cache_dir)
-    if ZarrCache.is_enabled():
-        return _INDICES_CACHE
-    return None
-
-
 def _describe_area(area: AreaDefinition) -> dict[str, Any]:
     """Describe the values of an area that the cache key depends on, in a human readable form.
 
@@ -289,15 +276,17 @@ class ResampleBlocksGradientSearchResampler(BaseResampler):
         super().__init__(source_geo_def, target_geo_def)
         self.indices_xy: da.Array | None = None
 
-    def precompute(self, cache_dir: str | os.PathLike[str] | None = None, **kwargs: Any) -> None:
+    def precompute(self, cache_dir: str | os.PathLike[str] | None = None,
+                   cache: CacheFactory | str | os.PathLike[str] | None = None, **kwargs: Any) -> None:
         """Precompute resampling parameters.
 
-        When both the source and the target are areas, the indices can be cached on disk as
-        Zarr: they are read from the cache, or on first use computed and written to it. Caching
-        is done if the ``cache_dir`` keyword argument is given, in which case the cache is stored
-        under that directory regardless of the configuration, or otherwise if the
-        ``cache_resampling_luts`` configuration option is set, in which case the ``cache_dir`` of
-        ``pyresample.config`` is used.
+        When both the source and the target are areas, the indices can be cached: they are read
+        from the cache, or on first use computed and written to it. The cache is chosen by
+        :func:`~pyresample._caching.get_lut_cache`: the ``cache_dir`` keyword argument, given for
+        example by Satpy, takes precedence over the ``cache`` keyword argument, which takes
+        precedence over the ``cache_resampling_luts`` and ``cache_dir`` configuration options.
+        Giving either keyword argument enables caching regardless of the configuration. Both
+        can also be passed to :meth:`resample`.
 
         The cache holds the source pixel indices of each target pixel, so the search is only done
         once for each pair of source and target areas. Source areas differing in resolution or
@@ -308,8 +297,11 @@ class ResampleBlocksGradientSearchResampler(BaseResampler):
         to 16 bytes per target pixel.
 
         Args:
-            cache_dir: Directory to cache the indices in. Overrides the ``cache_resampling_luts``
-                and ``cache_dir`` configuration options.
+            cache_dir: Directory to cache the indices in as Zarr. Overrides ``cache`` and the
+                ``cache_resampling_luts`` and ``cache_dir`` configuration options.
+            cache: Cache factory, like :class:`~pyresample.cache.ZarrCacheFactory`, to cache the
+                indices with, or a directory to cache them in as Zarr. Overrides the
+                ``cache_resampling_luts`` and ``cache_dir`` configuration options.
             kwargs: Ignored.
         """
         if self.indices_xy is not None:
@@ -317,14 +309,16 @@ class ResampleBlocksGradientSearchResampler(BaseResampler):
         chunk_size = (2, CHUNK_SIZE, CHUNK_SIZE)
         # Only area-to-area resampling is cached, as swath geometries usually change from one
         # dataset to the next.
-        cache = _get_indices_cache(cache_dir) if is_area_to_area(self.source_geo_def, self.target_geo_def) else None
-        if cache is not None:
+        lut_cache = None
+        if is_area_to_area(self.source_geo_def, self.target_geo_def):
+            lut_cache = get_lut_cache(_CACHE_NAMESPACE, _CACHE_VERSION, cache=cache, cache_dir=cache_dir)
+        if lut_cache is not None:
             key, chunks = self._get_cache_key(chunk_size)
-            self.indices_xy = self._load_cached_indices(cache, key, chunks)
+            self.indices_xy = self._load_cached_indices(lut_cache, key, chunks)
         if self.indices_xy is None:
             indices_xy = self._get_indices(chunk_size)
-            if cache is not None:
-                indices_xy = self._cache_indices(cache, key, chunks, indices_xy)
+            if lut_cache is not None:
+                indices_xy = self._cache_indices(lut_cache, key, chunks, indices_xy)
             self.indices_xy = indices_xy
 
     def _get_indices(self, chunk_size: tuple[int, int, int]) -> da.Array:
@@ -344,18 +338,18 @@ class ResampleBlocksGradientSearchResampler(BaseResampler):
         return hash_cache_key(source_area, target_area, chunks), chunks
 
     @staticmethod
-    def _load_cached_indices(cache: ZarrCache, key: str, chunks: tuple[tuple[int, ...], ...]) -> da.Array | None:
+    def _load_cached_indices(cache: LUTCache, key: str, chunks: tuple[tuple[int, ...], ...]) -> da.Array | None:
         """Load the indices lazily from the cache, or return ``None`` if they are not cached."""
         cached = cache.load(key, chunks={"indices_xy": chunks})
         return None if cached is None else cached["indices_xy"]
 
-    def _cache_indices(self, cache: ZarrCache, key: str, chunks: tuple[tuple[int, ...], ...],
+    def _cache_indices(self, cache: LUTCache, key: str, chunks: tuple[tuple[int, ...], ...],
                        indices_xy: da.Array) -> da.Array:
         """Compute and cache the indices, returning them lazily read back from the cache.
 
         If the cached indices can't be read back, the given uncached indices are returned.
         """
-        logger.info("Computing and caching gradient search indices to %s", cache.get_path(key))
+        logger.info("Computing and caching gradient search indices to %s", cache.location(key))
         description = {"source_area": _describe_area(cast(AreaDefinition, self.source_geo_def)),
                        "target_area": _describe_area(cast(AreaDefinition, self.target_geo_def)),
                        "chunks": [list(dim_chunks) for dim_chunks in chunks]}
@@ -363,14 +357,18 @@ class ResampleBlocksGradientSearchResampler(BaseResampler):
         cached = self._load_cached_indices(cache, key, chunks)
         if cached is None:
             logger.warning("Can't read the gradient search indices just cached to %s, "
-                           "using uncached indices", cache.get_path(key))
+                           "using uncached indices", cache.location(key))
             return indices_xy
         return cached
 
     @ensure_data_array
     def compute(self, data: xr.DataArray, method: str = "bilinear", cache_id: Any = None,
-                **kwargs: Any) -> xr.DataArray:
-        """Perform the resampling."""
+                cache: Any = None, **kwargs: Any) -> xr.DataArray:
+        """Perform the resampling.
+
+        The ``cache`` keyword argument is only used by :meth:`precompute`. It is accepted here
+        because :meth:`resample` passes its keyword arguments to both methods.
+        """
         if method == "bilinear":
             fun = block_bilinear_interpolator
         elif method in ["nearest_neighbour", "nn"]:

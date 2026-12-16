@@ -30,7 +30,7 @@ from pyresample.test.utils import assert_maximum_dask_computes
 @pytest.fixture
 def cache(tmp_path):
     """Create a cache in a temporary directory."""
-    return ZarrCache("test_luts", version=3, cache_dir=tmp_path)
+    return ZarrCache("test_luts", version="3", cache_dir=tmp_path)
 
 
 def test_is_enabled_follows_config():
@@ -40,7 +40,7 @@ def test_is_enabled_follows_config():
 
 
 def test_directory_uses_cache_dir_from_config(tmp_path):
-    cache = ZarrCache("test_luts", version=2)
+    cache = ZarrCache("test_luts", version="2")
     with pyresample.config.set(cache_dir=tmp_path):
         assert cache.directory == tmp_path / "resampling_luts" / "test_luts_v2"
         assert cache.get_path("abc") == tmp_path / "resampling_luts" / "test_luts_v2" / "abc.zarr"
@@ -76,7 +76,7 @@ def test_save_stores_attributes(cache):
 
     assert cache.get_attrs("key") == {
         "namespace": "test_luts",
-        "version": 3,
+        "version": "3",
         "pyresample_version": pyresample.__version__,
         "description": {"source": "somewhere", "shape": [3]},
     }
@@ -86,7 +86,7 @@ def test_get_attrs_of_missing_entry_is_none(cache):
     assert cache.get_attrs("missing") is None
 
 
-@pytest.mark.parametrize(("namespace", "version"), [("test_luts", 2), ("other_luts", 3)])
+@pytest.mark.parametrize(("namespace", "version"), [("test_luts", "2"), ("other_luts", "3")])
 def test_incompatible_entry_is_ignored_and_replaced(cache, tmp_path, namespace, version):
     """Test that an entry copied over from another namespace or version is not used."""
     other_cache = ZarrCache(namespace, version=version, cache_dir=tmp_path)
@@ -98,7 +98,7 @@ def test_incompatible_entry_is_ignored_and_replaced(cache, tmp_path, namespace, 
     cache.save("key", {"arr": np.zeros(3)})
 
     np.testing.assert_array_equal(cache.load("key")["arr"].compute(), np.zeros(3))
-    assert cache.get_attrs("key")["version"] == 3
+    assert cache.get_attrs("key")["version"] == "3"
     assert os.listdir(cache.directory) == ["key.zarr"]
 
 
@@ -215,3 +215,88 @@ def test_hash_cache_key_does_not_depend_on_dict_order():
 def test_hash_cache_key_handles_non_contiguous_arrays():
     arr = np.arange(12).reshape(3, 4)
     assert hash_cache_key(arr.T) == hash_cache_key(np.ascontiguousarray(arr.T))
+
+
+@pytest.mark.parametrize("version", ["1", "1.2.0", "2-beta_1"])
+def test_version_is_a_string_in_the_directory_name(tmp_path, version):
+    cache = ZarrCache("test_luts", version=version, cache_dir=tmp_path)
+    assert cache.version == version
+    assert cache.directory == tmp_path / "resampling_luts" / f"test_luts_v{version}"
+
+
+@pytest.mark.parametrize(("namespace", "version"), [
+    ("test_luts", 1),
+    ("test_luts", ""),
+    ("test_luts", "1/2"),
+    ("", "1"),
+    ("../test_luts", "1"),
+    ("test luts", "1"),
+])
+def test_unsafe_namespace_or_version_is_rejected(namespace, version):
+    with pytest.raises(ValueError, match="must be a non-empty string"):
+        ZarrCache(namespace, version=version)
+
+
+def test_location_is_the_entry_path(cache):
+    assert cache.location("abc") == str(cache.get_path("abc"))
+
+
+def test_zarr_cache_and_factory_implement_the_protocols(cache, tmp_path):
+    from pyresample.cache import CacheFactory, LUTCache, ZarrCacheFactory
+
+    assert isinstance(cache, LUTCache)
+    assert isinstance(ZarrCacheFactory(tmp_path), CacheFactory)
+
+
+def test_factory_gives_caches_under_its_directory(tmp_path):
+    from pyresample.cache import ZarrCacheFactory
+
+    cache = ZarrCacheFactory(tmp_path).get_cache_namespace("test_luts", "1.2")
+
+    assert isinstance(cache, ZarrCache)
+    assert cache.namespace == "test_luts"
+    assert cache.version == "1.2"
+    assert cache.directory == tmp_path / "resampling_luts" / "test_luts_v1.2"
+
+
+def test_factory_without_directory_uses_cache_dir_from_config(tmp_path):
+    from pyresample.cache import ZarrCacheFactory
+
+    cache = ZarrCacheFactory().get_cache_namespace("test_luts", "1")
+    with pyresample.config.set(cache_dir=tmp_path):
+        assert cache.directory == tmp_path / "resampling_luts" / "test_luts_v1"
+
+
+class _DictCacheFactory:
+    """Cache factory storing nothing, for checking which factory is used."""
+
+    def get_cache_namespace(self, namespace, version):
+        """Get the cache of the namespace."""
+        return ("dict", namespace, version)
+
+
+@pytest.mark.parametrize(("cache", "cache_dir", "config_enabled", "expected"), [
+    (None, None, False, None),
+    (None, None, True, "config"),
+    (None, "kwarg", False, "kwarg"),
+    (None, "kwarg", True, "kwarg"),
+    ("factory", None, False, "factory"),
+    ("factory", None, True, "factory"),
+    ("factory", "kwarg", False, "kwarg"),
+    ("path", None, False, "path"),
+    ("path", "kwarg", True, "kwarg"),
+])
+def test_get_lut_cache_precedence(tmp_path, cache, cache_dir, config_enabled, expected):
+    from pyresample._caching import get_lut_cache
+
+    dirs = {name: tmp_path / name for name in ("config", "kwarg", "path")}
+    caches = {None: None, "factory": _DictCacheFactory(), "path": dirs["path"]}
+    with pyresample.config.set(cache_resampling_luts=config_enabled, cache_dir=dirs["config"]):
+        lut_cache = get_lut_cache("test_luts", "1", cache=caches[cache],
+                                  cache_dir=None if cache_dir is None else dirs[cache_dir])
+        if expected is None:
+            assert lut_cache is None
+        elif expected == "factory":
+            assert lut_cache == ("dict", "test_luts", "1")
+        else:
+            assert lut_cache.directory == dirs[expected] / "resampling_luts" / "test_luts_v1"

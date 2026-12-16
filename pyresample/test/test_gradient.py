@@ -811,6 +811,72 @@ class TestIndicesCaching:
         assert len(self._cache_entries(kwarg_dir)) == 1
         assert not self._cache_entries(config_dir)
 
+    @pytest.mark.parametrize("as_factory", [True, False])
+    def test_cache_kwarg_enables_caching(self, src_area, dst_area, data, tmp_path, as_factory):
+        from pyresample.cache import ZarrCacheFactory
+
+        cache = ZarrCacheFactory(tmp_path) if as_factory else str(tmp_path)
+        expected = self._resample(src_area, dst_area, data)
+        cold = self._resample(src_area, dst_area, data, cache=cache)
+        assert len(self._cache_entries(tmp_path)) == 1
+        warm = self._resample(src_area, dst_area, data, cache=cache)
+
+        np.testing.assert_array_equal(cold, expected)
+        np.testing.assert_array_equal(warm, expected)
+
+    def test_cache_dir_kwarg_overrides_cache_kwarg(self, src_area, dst_area, data, tmp_path):
+        from pyresample.cache import ZarrCacheFactory
+
+        factory_dir = tmp_path / "factory"
+        kwarg_dir = tmp_path / "kwarg"
+        self._resample(src_area, dst_area, data, cache=ZarrCacheFactory(factory_dir), cache_dir=kwarg_dir)
+
+        assert len(self._cache_entries(kwarg_dir)) == 1
+        assert not self._cache_entries(factory_dir)
+
+    def test_custom_cache_implementing_the_protocols(self, src_area, dst_area, data):
+        from pyresample.cache import CacheFactory, LUTCache
+
+        class MemoryCache:
+            def __init__(self, namespace, version):
+                self.namespace = namespace
+                self.version = version
+                self.entries = {}
+
+            def load(self, key, chunks=None):
+                if key not in self.entries:
+                    return None
+                return {name: da.from_array(arr, chunks=chunks[name]) for name, arr in self.entries[key].items()}
+
+            def save(self, key, arrays, description=None):
+                self.entries[key] = {name: np.asarray(arr) for name, arr in arrays.items()}
+
+            def location(self, key):
+                return f"memory:{self.namespace}/{key}"
+
+        class MemoryCacheFactory:
+            def __init__(self):
+                self.caches = {}
+
+            def get_cache_namespace(self, namespace, version):
+                return self.caches.setdefault((namespace, version), MemoryCache(namespace, version))
+
+        factory = MemoryCacheFactory()
+        assert isinstance(factory, CacheFactory)
+        assert isinstance(MemoryCache("ns", "1"), LUTCache)
+
+        expected = self._resample(src_area, dst_area, data)
+        cold = self._resample(src_area, dst_area, data, cache=factory)
+        resampler = create_gradient_search_resampler(src_area, dst_area)
+        with mock.patch("pyresample.gradient.gradient_resampler_indices") as search:
+            warm = resampler.resample(data, cache=factory).values
+
+        search.assert_not_called()
+        assert list(factory.caches) == [("gradient_search_indices", "1")]
+        assert len(factory.caches[("gradient_search_indices", "1")].entries) == 1
+        np.testing.assert_array_equal(cold, expected)
+        np.testing.assert_array_equal(warm, expected)
+
     def test_unreadable_cache_falls_back_to_uncached_indices(self, src_area, dst_area, data, tmp_path, caplog):
         from pyresample._caching import ZarrCache
         from pyresample.gradient import ResampleBlocksGradientSearchResampler
@@ -840,15 +906,16 @@ class TestIndicesCaching:
 
     def test_cache_entry_describes_its_inputs(self, src_area, dst_area, tmp_path):
         import pyresample
-        from pyresample.gradient import _INDICES_CACHE
+        from pyresample.cache import ZarrCacheFactory
+        from pyresample.gradient import _CACHE_NAMESPACE, _CACHE_VERSION
 
         with pyresample.config.set(cache_resampling_luts=True, cache_dir=tmp_path):
             create_gradient_search_resampler(src_area, dst_area).precompute()
             key = self._cache_entries(tmp_path)[0].stem
-            attrs = _INDICES_CACHE.get_attrs(key)
+            attrs = ZarrCacheFactory(tmp_path).get_cache_namespace(_CACHE_NAMESPACE, _CACHE_VERSION).get_attrs(key)
 
         assert attrs["namespace"] == "gradient_search_indices"
-        assert attrs["version"] == _INDICES_CACHE.version
+        assert attrs["version"] == _CACHE_VERSION
         assert attrs["pyresample_version"] == pyresample.__version__
         description = attrs["description"]
         assert description["source_area"]["shape"] == [100, 100]
@@ -861,16 +928,16 @@ class TestIndicesCaching:
     def test_indices_are_pinned_to_cache_version(self, monkeypatch):
         """Test that the gradient search indices haven't changed without bumping the cache version.
 
-        Cached indices are only invalidated by bumping the version of ``_INDICES_CACHE`` in
+        Cached indices are only invalidated by bumping ``_CACHE_VERSION`` in
         ``pyresample/gradient/__init__.py``. If this test fails because the gradient search now
         gives different indices, bump that version and add the new expected indices under the new
         version below. Otherwise stale indices would be used from existing caches.
         """
         from pyresample import create_area_def
-        from pyresample.gradient import _INDICES_CACHE
+        from pyresample.gradient import _CACHE_VERSION
 
         expected_indices_per_version = {
-            1: np.array([[[12.3748194529, 11.1028309224, np.nan, np.nan, 7.1510063214],
+            "1": np.array([[[12.3748194529, 11.1028309224, np.nan, np.nan, 7.1510063214],
                           [11.944121804, 10.678033514, 9.3687647848, 8.053810989, 6.7713737086],
                           [11.493450681, 10.2511344912, 8.9715568874, 7.690574342, 6.4444497933],
                           [11.0427163576, 9.8401339011, 8.6065743979, 7.3753976172, 6.1801066105]],
@@ -888,10 +955,10 @@ class TestIndicesCaching:
         resampler = create_gradient_search_resampler(src_area, dst_area)
         resampler.precompute()
 
-        assert _INDICES_CACHE.version in expected_indices_per_version, \
+        assert _CACHE_VERSION in expected_indices_per_version, \
             "Add the expected indices for the new cache version"
         np.testing.assert_allclose(resampler.indices_xy.compute(),
-                                   expected_indices_per_version[_INDICES_CACHE.version], rtol=1e-6)
+                                   expected_indices_per_version[_CACHE_VERSION], rtol=1e-6)
 
     def test_swath_source_is_not_cached(self, dst_area, tmp_path):
         import pyresample

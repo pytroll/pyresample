@@ -10,17 +10,21 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import tempfile
 import warnings
 from functools import update_wrapper
 from glob import glob
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Protocol, runtime_checkable
 
 import pyresample
 
 logger = logging.getLogger(__name__)
+
+# Namespaces and versions of resampling LUT caches end up in directory names.
+_SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
 
 class JSONCacheHelper:
@@ -133,6 +137,116 @@ def cache_to_json_if(cache_config_key: str) -> Callable:
     return _decorator
 
 
+@runtime_checkable
+class LUTCache(Protocol):
+    """Cache of the look-up tables (LUTs) of one resampler, see :class:`ZarrCache`.
+
+    A resampler gets its cache from a :class:`CacheFactory` with the namespace
+    and version of what it stores, so the same factory can be shared by all
+    resamplers.
+    """
+
+    @property
+    def namespace(self) -> str:
+        """Get the namespace of this cache, unique to the resampler using it."""
+
+    @property
+    def version(self) -> str:
+        """Get the version of the format of the entries in this cache."""
+
+    def load(self, key: str, chunks: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
+        """Load the arrays of the entry *key* lazily, or return ``None`` if there is no such entry."""
+
+    def save(self, key: str, arrays: Mapping[str, Any], description: Mapping[str, Any] | None = None) -> None:
+        """Compute and store the arrays as the entry *key*, with a human readable *description* of the inputs."""
+
+    def location(self, key: str) -> str:
+        """Get a human readable location of the entry *key*, for log messages."""
+
+
+@runtime_checkable
+class CacheFactory(Protocol):
+    """Factory of the caches of resampling look-up tables (LUTs), see :class:`ZarrCacheFactory`.
+
+    This is what users pass as ``cache`` to the resamplers. It decides where and
+    how the LUTs are stored, while each resampler asks it for a
+    :class:`LUTCache` of its own namespace and version.
+    """
+
+    def get_cache_namespace(self, namespace: str, version: str) -> LUTCache:
+        """Get the cache for the LUTs of *namespace*, stored in the format *version*."""
+
+
+def _check_safe_name(kind: str, value: str) -> None:
+    if not isinstance(value, str) or not _SAFE_NAME.fullmatch(value):
+        raise ValueError(f"Cache {kind} must be a non-empty string of letters, digits, '.', '_' and '-', "
+                         f"got {value!r}.")
+
+
+class ZarrCacheFactory:
+    """Factory of on-disk Zarr caches of resampling look-up tables (LUTs), all under the same directory.
+
+    Pass this as ``cache`` to a resampler to cache its LUTs, see :class:`ZarrCache`
+    for the layout of the cache directory.
+
+    Args:
+        cache_dir: Directory to store the caches under. If not given, the
+            ``cache_dir`` of ``pyresample.config`` at the time of use is used.
+    """
+
+    def __init__(self, cache_dir: str | os.PathLike | None = None):
+        self._cache_dir = cache_dir
+
+    @property
+    def cache_dir(self) -> str | os.PathLike | None:
+        """Get the directory the caches are stored under, ``None`` meaning the configured ``cache_dir``."""
+        return self._cache_dir
+
+    def get_cache_namespace(self, namespace: str, version: str) -> ZarrCache:
+        """Get the cache for the LUTs of *namespace*, stored in the format *version*."""
+        return ZarrCache(namespace, version=version, cache_dir=self._cache_dir)
+
+    def __repr__(self) -> str:
+        """Get a representation of the factory showing its directory."""
+        return f"{self.__class__.__name__}(cache_dir={self._cache_dir!r})"
+
+
+def get_lut_cache(namespace: str, version: str,
+                  cache: CacheFactory | str | os.PathLike | None = None,
+                  cache_dir: str | os.PathLike | None = None) -> LUTCache | None:
+    """Get the cache a resampler should store its look-up tables (LUTs) in, or ``None`` to not cache them.
+
+    The first of these that is given decides:
+
+    1. *cache_dir*, the directory passed to a resampler's ``precompute`` or
+       ``resample`` method, as Satpy does with ``Scene.resample``.
+    2. *cache*, a :class:`CacheFactory`, or a directory that is used with a
+       :class:`ZarrCacheFactory`.
+    3. The ``cache_resampling_luts`` option of ``pyresample.config``, in which
+       case a :class:`ZarrCacheFactory` under the configured ``cache_dir`` is
+       used.
+
+    A given *cache_dir* or *cache* enables caching regardless of the configuration.
+
+    Args:
+        namespace: Namespace of the LUTs, unique to the resampler.
+        version: Version of the format of the LUTs.
+        cache: Cache factory, or a directory, given to the resampler.
+        cache_dir: Directory given to the resampler's ``precompute`` or ``resample`` method.
+    """
+    if cache_dir:
+        factory: CacheFactory = ZarrCacheFactory(cache_dir)
+    elif isinstance(cache, (str, os.PathLike)):
+        factory = ZarrCacheFactory(cache)
+    elif cache is not None:
+        factory = cache
+    elif ZarrCache.is_enabled():
+        factory = ZarrCacheFactory()
+    else:
+        return None
+    return factory.get_cache_namespace(namespace, version)
+
+
 class ZarrCache:
     """On-disk cache of named, geometry-only arrays stored as Zarr groups.
 
@@ -145,8 +259,13 @@ class ZarrCache:
     stored in ``<cache_dir>/resampling_luts/<namespace>_v<version>/<key>.zarr``
     where ``cache_dir`` is ``pyresample.config["cache_dir"]`` unless given
     explicitly. Each user of the cache should have its own ``namespace``, and
-    increase its ``version`` whenever the content or layout of what it stores
-    changes, so that stale entries are never read.
+    change its ``version`` whenever the content or layout of what it stores
+    changes, so that stale entries are never read. The version is a string, for
+    example ``"1"`` or ``"1.2.0"``. Both the namespace and the version may only
+    contain letters, digits, ``.``, ``_`` and ``-``.
+
+    Resamplers usually get their cache from a :class:`ZarrCacheFactory` rather
+    than creating one directly.
 
     Each entry is self-describing: the attributes of its Zarr group record the
     namespace and version of the cache, the Pyresample version that wrote it and
@@ -159,8 +278,8 @@ class ZarrCache:
     place, so a partially written entry is never visible to readers and
     concurrent writers of the same entry do not corrupt each other.
 
-    Whether a resampler should use this cache at all is controlled by the
-    ``cache_resampling_luts`` configuration key, see :meth:`is_enabled`.
+    Whether a resampler uses a cache at all, and which one, is decided by
+    :func:`get_lut_cache`.
 
     Like the other caching in Pyresample, this cache does not limit its size nor
     expire old entries. It is up to the user to manage the cache directory.
@@ -169,7 +288,9 @@ class ZarrCache:
     config_key = "cache_resampling_luts"
     attrs_key = "pyresample_cache"
 
-    def __init__(self, namespace: str, version: int = 1, cache_dir: str | os.PathLike | None = None):
+    def __init__(self, namespace: str, version: str = "1", cache_dir: str | os.PathLike | None = None):
+        _check_safe_name("namespace", namespace)
+        _check_safe_name("version", version)
         self._namespace = namespace
         self._version = version
         self._cache_dir = cache_dir
@@ -180,9 +301,14 @@ class ZarrCache:
         return self._namespace
 
     @property
-    def version(self) -> int:
+    def version(self) -> str:
         """Get the version of the format of the entries in this cache."""
         return self._version
+
+    def __repr__(self) -> str:
+        """Get a representation of the cache showing its namespace, version and directory."""
+        return (f"{self.__class__.__name__}({self._namespace!r}, version={self._version!r}, "
+                f"cache_dir={self._cache_dir!r})")
 
     @classmethod
     def is_enabled(cls) -> bool:
@@ -200,6 +326,10 @@ class ZarrCache:
     def get_path(self, key: str) -> Path:
         """Get the path of the Zarr group for the cache entry *key*."""
         return self.directory / f"{key}.zarr"
+
+    def location(self, key: str) -> str:
+        """Get the path of the Zarr group for the cache entry *key* as a string, for log messages."""
+        return str(self.get_path(key))
 
     def load(self, key: str, chunks: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
         """Load the arrays of a cache entry lazily as dask arrays.
