@@ -18,7 +18,9 @@ if TYPE_CHECKING:
     from pyresample import AreaDefinition
 
 # How far, in pixels, an extent can reach into a pixel without that pixel being
-# included in a slice. Keeps floating point error from adding extra pixels.
+# included in a slice. Keeps floating point error from adding extra pixels. This
+# must be larger than the misalignment between different resolutions of the same
+# instrument's grid (ex. 0.0004 pixels between the 1km and 3km SEVIRI grids).
 PIXEL_EDGE_TOLERANCE = 1e-3
 
 

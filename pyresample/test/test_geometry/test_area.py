@@ -1563,6 +1563,14 @@ def test_enclose_areas(create_test_area):
 class TestAreaDefGetAreaSlices:
     """Test AreaDefinition's get_area_slices."""
 
+    def test_get_area_slices_aligned_subset(self, geos_src_area):
+        """Test that cropping around a subset of the source area recovers the same pixels."""
+        rows, cols = slice(54, 822), slice(1461, 2485)
+        subset = geos_src_area[rows, cols]
+
+        assert geos_src_area.get_area_slices(subset) == (cols, rows)
+        assert geos_src_area.crop_around(subset).shape == subset.shape
+
     def test_get_area_slices_geos_subset(self, geos_src_area, create_test_area):
         """Check area slicing."""
         area_def = geos_src_area
@@ -1739,6 +1747,28 @@ class TestAreaDefGetAreaSlices:
             y_slice = slice(size - stop, size - start)
             cropped_area = src_area[y_slice, x_slice]
             assert src_area.get_area_slices(cropped_area) == (x_slice, y_slice)
+
+    def test_same_crs_crop_of_crop(self, geos_src_area):
+        """Test that floating point error from cropping multiple times doesn't include any extra pixels."""
+        first_crop = geos_src_area[1000:3000, 900:3100]
+        for start in range(0, 1900, 100):
+            stop = start + 57
+            second_crop = first_crop[start:stop, start:stop]
+            slice_x, slice_y = geos_src_area.get_area_slices(second_crop)
+            assert slice_x == slice(900 + start, 900 + stop)
+            assert slice_y == slice(1000 + start, 1000 + stop)
+
+    def test_same_crs_mixed_resolutions(self, create_test_area):
+        """Test cropping a fine resolution area to part of a coarse one when their pixel edges nearly line up."""
+        crs = {"proj": "geos", "h": 35785831.0, "a": 6378169.0, "rf": 295.488065897001, "units": "m"}
+        # Satpy's SEVIRI grids. The 3km grid starts 1 pixel, minus 0.0004, into the 1km grid.
+        area_1km = create_test_area(crs, 11136, 11136, (-5571248.412732527, -5566247.740968115,
+                                                        5566247.740968115, 5571248.412732527))
+        area_3km = create_test_area(crs, 3712, 3712, (-5570248.686685662, -5567248.28340708,
+                                                      5567248.28340708, 5570248.686685662))
+        slice_x, slice_y = area_1km.get_area_slices(area_3km[100:200, 1500:1750])
+        assert slice_x == slice(1500 * 3 + 1, 1750 * 3 + 1)
+        assert slice_y == slice(100 * 3 + 1, 200 * 3 + 1)
 
     @pytest.mark.parametrize(
         ("xmin", "xmax", "exp_slice"),
