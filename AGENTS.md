@@ -122,9 +122,13 @@ anything. Known divergences:
   LUTs (`cache_resampling_luts`, `ZarrCache`). `ZarrCache` is the one meant to grow:
   today only gradient search uses it (area-to-area `indices_xy`, keyed by both areas),
   but it is designed so the kd-tree nearest/bilinear index caches can move onto it from
-  Satpy, each under its own namespace. Gradient search treats a `cache_dir=` kwarg as
-  "cache to `ZarrCache` under this directory", overriding `cache_resampling_luts` and the
-  configured `cache_dir`.
+  Satpy, each under its own namespace. Resamplers don't build a `ZarrCache` themselves:
+  they call `_caching.get_lut_cache(namespace, version, cache=, cache_dir=)`, which asks a
+  `CacheFactory` (Protocol; `ZarrCacheFactory` is the Zarr one, public in `pyresample.cache`)
+  for the namespaced `LUTCache`. Precedence: a `cache_dir=` kwarg to `precompute`/`resample`
+  (Satpy's) > a `cache=` factory or directory > `cache_resampling_luts` + configured
+  `cache_dir`. Cache versions are strings. The future `Resampler.__init__(cache=)` takes the
+  same factory or directory.
 - Only `nearest` is registered in the `pyresample.resamplers` entry point group, so
   `future.list_resamplers()` does not see bilinear, EWA, gradient or bucket.
 

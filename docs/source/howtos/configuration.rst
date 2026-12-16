@@ -164,11 +164,19 @@ each resampler, for gradient search
 :meth:`ResampleBlocksGradientSearchResampler.precompute
 <pyresample.gradient.ResampleBlocksGradientSearchResampler.precompute>`.
 
-Passing ``cache_dir`` to a resampler's ``resample`` or
-``precompute`` method, as Satpy does with ``scn.resample(..., cache_dir=...)``,
-overrides this option and the configured ``cache_dir``: the LUTs are then
-cached in the ``resampling_luts`` subdirectory of the given directory even if
-``cache_resampling_luts`` is ``False``.
+A cache can also be given to a resampler directly, which enables caching even
+if ``cache_resampling_luts`` is ``False``. The first of these that is given
+decides where the LUTs are cached:
+
+1. A ``cache_dir`` passed to a resampler's ``resample`` or ``precompute``
+   method, as Satpy does with ``scn.resample(..., cache_dir=...)``: the LUTs
+   are cached in the ``resampling_luts`` subdirectory of the given directory.
+2. A ``cache`` passed to the resampler: a
+   :class:`~pyresample.cache.ZarrCacheFactory`, like
+   ``cache=ZarrCacheFactory("/my/fast/storage")``, or a directory used the
+   same way. Other storage can be used by passing an object that implements
+   the :class:`~pyresample.cache.CacheFactory` protocol.
+3. This option, together with the configured ``cache_dir``.
 
 Each cache entry is a Zarr group whose ``pyresample_cache`` attribute records
 the cache format version, the Pyresample version that wrote it and a readable
