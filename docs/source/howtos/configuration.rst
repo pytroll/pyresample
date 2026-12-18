@@ -94,7 +94,9 @@ the `platformdirs <https://github.com/platformdirs/platformdirs#example-output>`
 
    Some resampling algorithms provide caching functionality when the user
    provides a directory to cache to. These resamplers do not currently use this
-   configuration option.
+   configuration option. Resamplers that support the
+   ``cache_resampling_luts`` option (see below) do use it, unless a
+   ``cache_dir`` is passed to the resampler directly.
 
 .. _config_cache_sensor_angles_setting:
 
@@ -127,6 +129,61 @@ overlap of the target area. This can be done before or during resampling as
 part of the algorithm or as part of a third-party resampling interface
 (ex. Satpy). In the future as optimizations are made to the polygon
 intersection logic this caching option should hopefully not be needed.
+
+When setting this as an environment variable, this should be set with the
+string equivalent of the Python boolean values ``="True"`` or ``="False"``.
+
+.. warning::
+
+    This caching does not limit the number of entries nor does it expire old
+    entries. It is up to the user to manage the contents of the cache
+    directory.
+
+Cache Resampling LUTs
+^^^^^^^^^^^^^^^^^^^^^
+
+* **Environment variable**: ``PYRESAMPLE_CACHE_RESAMPLING_LUTS``
+* **YAML/Config Key**: ``cache_resampling_luts``
+* **Default**: ``False``
+
+Whether or not resampling look-up tables (LUTs), the expensive intermediate
+arrays a resampler computes from the source and target geometries alone, are
+cached to disk as Zarr. At the time of writing this is only done in
+Pyresample by the gradient search resampler
+(:func:`~pyresample.gradient.create_gradient_search_resampler`) when
+resampling from an area to an area. Satpy caches the LUTs of its nearest
+neighbour and bilinear resamplers separately, as ``nn_lut-*.zarr`` and
+``bil_lut-*.zarr`` files directly in the ``cache_dir`` given to
+``Scene.resample``; that caching is not controlled by this option.
+
+The LUTs are stored in the ``resampling_luts`` subdirectory of ``cache_dir``
+(see above), in a separate subdirectory for each resampler and cache format
+version. What is cached, when it is computed and how much disk space it takes
+depend on the resampler and the options passed to it. See the documentation of
+each resampler, for gradient search
+:meth:`ResampleBlocksGradientSearchResampler.precompute
+<pyresample.gradient.ResampleBlocksGradientSearchResampler.precompute>`.
+
+A cache can also be given to a resampler directly, which enables caching even
+if ``cache_resampling_luts`` is ``False``. The first of these that is given
+decides where the LUTs are cached:
+
+1. A ``cache_dir`` passed to a resampler's ``resample`` or ``precompute``
+   method, as Satpy does with ``scn.resample(..., cache_dir=...)``: the LUTs
+   are cached in the ``resampling_luts`` subdirectory of the given directory.
+2. A ``cache`` passed to the resampler: a
+   :class:`~pyresample.cache.ZarrCacheFactory`, like
+   ``cache=ZarrCacheFactory("/my/fast/storage")``, or a directory used the
+   same way. Other storage can be used by passing an object that implements
+   the :class:`~pyresample.cache.CacheFactory` protocol.
+3. This option, together with the configured ``cache_dir``.
+
+Each cache entry is a Zarr group whose ``pyresample_cache`` attribute records
+the cache format version, the Pyresample version that wrote it and a readable
+description of the inputs, such as the CRS, shape and extent of the source and
+target areas. An entry with a cache format version that doesn't match the
+running Pyresample, for example one copied over from another cache directory,
+is ignored and recomputed.
 
 When setting this as an environment variable, this should be set with the
 string equivalent of the Python boolean values ``="True"`` or ``="False"``.
