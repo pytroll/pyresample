@@ -588,6 +588,25 @@ class TestAreaDefinition:
         assert ar_wkt == ar_wkt2
         assert ar_wkt.crs == ar_wkt2.crs
 
+    def test_dump_projection_helpers_reject_unusable_proj_input(self):
+        """Test that the dump helpers fall back when PROJ input cannot represent the CRS."""
+        from pyproj.exceptions import CRSError
+
+        from pyresample.geometry import _crs_matches_input, _proj_dict_to_yaml_projection
+
+        assert not _crs_matches_input(CRS.from_epsg(4326), "not a valid CRS definition")
+
+        class _FailingProjDict:
+            def to_dict(self):
+                raise CRSError("no PROJ representation")
+
+        class _EmptyProjDict:
+            def to_dict(self):
+                return {}
+
+        assert _proj_dict_to_yaml_projection(_FailingProjDict()) == (None, None)
+        assert _proj_dict_to_yaml_projection(_EmptyProjDict()) == (None, None)
+
     def test_parse_area_file(self, stere_area, create_test_area):
         """Test parsing the area file."""
         expected = stere_area
