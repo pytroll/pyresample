@@ -504,6 +504,109 @@ class TestAreaDefinition:
 
         assert res['areaD']['area_extent']['lower_left_xy'] == expected['areaD']['area_extent']['lower_left_xy']
 
+    @pytest.mark.parametrize(
+        "crs_input, extent",
+        [
+            (CRS.from_authority("IAU_2015", 39916), (-10_000_000.0, -10_000_000.0, 10_000_000.0, 10_000_000.0)),
+            (CRS.from_authority("IAU_2015", 49900), (-10.0, -10.0, 10.0, 10.0)),
+            (
+                CRS.from_wkt(
+                    CRS.from_authority("IAU_2015", 39916)
+                    .to_wkt()
+                    .replace("Earth (2015)", "Custom Planet")
+                    .replace(',ID["IAU",39916,2015]', "")
+                ),
+                (-10_000_000.0, -10_000_000.0, 10_000_000.0, 10_000_000.0),
+            ),
+            ("+proj=stere +lat_0=90 +lat_ts=60 +lon_0=0 +datum=WGS84 +units=km", (-1000.0, -1000.0, 1000.0, 1000.0)),
+            ("+proj=merc +datum=WGS84 +units=us-ft", (-10000.0, -10000.0, 10000.0, 10000.0)),
+            (CRS.from_user_input("OGC:CRS84"), (-10.0, -10.0, 10.0, 10.0)),
+            (CRS.from_epsg(4326), (-10.0, -10.0, 10.0, 10.0)),
+        ],
+    )
+    def test_dump_roundtrip_preserves_crs(self, create_test_area, tmp_path, crs_input, extent):
+        """Test that dumping and reloading an area preserves CRS and area equality."""
+        from pyresample.area_config import load_area, load_area_from_string
+
+        area_def = create_test_area(
+            crs_input,
+            20,
+            10,
+            extent,
+            attrs={"name": "roundtrip_area", "description": "roundtrip"},
+        )
+        dumped = area_def.dump()
+        reloaded = load_area_from_string(dumped)
+        assert area_def == reloaded
+        assert area_def.crs == reloaded.crs
+        assert np.allclose(area_def.area_extent, reloaded.area_extent)
+        assert area_def.shape == reloaded.shape
+
+        yaml_file = tmp_path / "area.yaml"
+        area_def.dump(filename=yaml_file)
+        reloaded_file = load_area(yaml_file, "roundtrip_area")
+        assert area_def == reloaded_file
+        assert area_def.crs == reloaded_file.crs
+
+    def test_dump_roundtrip_iau_create_area_def(self):
+        """Test the exact issue #430 reproducer with create_area_def and IAU_2015."""
+        import yaml
+
+        from pyresample.area_config import create_area_def, load_area_from_string
+
+        ar = create_area_def(
+            "test",
+            CRS.from_authority("IAU_2015", 39916),
+            area_extent=[-10_000_000, -10_000_000, 10_000_000, 10_000_000],
+            resolution=10000,
+        )
+        dumped = ar.dump()
+        parsed = yaml.safe_load(dumped)
+        assert parsed["test"]["projection"] == "IAU_2015:39916"
+        ar2 = load_area_from_string(dumped)
+        assert ar == ar2
+        assert ar.crs == ar2.crs
+
+        # Also verify WKT2 fallback when no lossless authority code exists
+        custom_wkt = (
+            CRS.from_authority("IAU_2015", 39916)
+            .to_wkt()
+            .replace("Earth (2015)", "Custom Planet")
+            .replace(',ID["IAU",39916,2015]', "")
+        )
+        ar_wkt = create_area_def(
+            "custom",
+            CRS.from_wkt(custom_wkt),
+            area_extent=[-10_000_000, -10_000_000, 10_000_000, 10_000_000],
+            resolution=10000,
+        )
+        dumped_wkt = ar_wkt.dump()
+        parsed_wkt = yaml.safe_load(dumped_wkt)
+        assert isinstance(parsed_wkt["custom"]["projection"], str)
+        assert "Custom Planet" in parsed_wkt["custom"]["projection"]
+        ar_wkt2 = load_area_from_string(dumped_wkt)
+        assert ar_wkt == ar_wkt2
+        assert ar_wkt.crs == ar_wkt2.crs
+
+    def test_dump_projection_helpers_reject_unusable_proj_input(self):
+        """Test that the dump helpers fall back when PROJ input cannot represent the CRS."""
+        from pyproj.exceptions import CRSError
+
+        from pyresample.geometry import _crs_matches_input, _proj_dict_to_yaml_projection
+
+        assert not _crs_matches_input(CRS.from_epsg(4326), "not a valid CRS definition")
+
+        class _FailingProjDict:
+            def to_dict(self):
+                raise CRSError("no PROJ representation")
+
+        class _EmptyProjDict:
+            def to_dict(self):
+                return {}
+
+        assert _proj_dict_to_yaml_projection(_FailingProjDict()) == (None, None)
+        assert _proj_dict_to_yaml_projection(_EmptyProjDict()) == (None, None)
+
     def test_parse_area_file(self, stere_area, create_test_area):
         """Test parsing the area file."""
         expected = stere_area
