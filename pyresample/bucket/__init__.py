@@ -275,7 +275,7 @@ class BucketResampler(object):
         """Calculate statistics (min/max) for each bin with drop-in-a-bucket resampling."""
         if isinstance(data, xr.DataArray):
             data = data.data
-        data = data.ravel()
+        data = da.asarray(data).ravel()
 
         # Rechunk indices to match the data chunking
         if data.chunks != self.idxs.chunks:
