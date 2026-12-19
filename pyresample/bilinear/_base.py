@@ -391,11 +391,13 @@ def _solve_quadratic(a__, b__, c__, min_val=0.0, max_val=1.0):
     c__ = _ensure_array(c__)
     discriminant = b__ * b__ - 4 * a__ * c__
 
-    # Solve the quadratic polynomial
-    x_1 = (-b__ + np.sqrt(discriminant)) / (2 * a__)
-    x_2 = (-b__ - np.sqrt(discriminant)) / (2 * a__)
-    # Linear case
-    x_3 = -c__ / b__
+    # Parallel sides can give a linear equation. Mark unavailable roots
+    # as NaN so the selection below can fall back without dividing by zero.
+    denominator = np.where(a__ == 0, np.nan, 2 * a__)
+    sqrt_discriminant = np.sqrt(discriminant)
+    x_1 = (-b__ + sqrt_discriminant) / denominator
+    x_2 = (-b__ - sqrt_discriminant) / denominator
+    x_3 = -c__ / np.where(b__ == 0, np.nan, b__)
 
     # Find valid solutions, ie. 0 <= t <= 1
     x__ = np.where(
