@@ -226,6 +226,17 @@ class TestNumpyBilinear(unittest.TestCase):
         np.testing.assert_allclose(t__, np.array([0.30769689]))
         np.testing.assert_allclose(s__, np.array([0.74616628]))
 
+    def test_solve_quadratic_with_linear_cells(self):
+        """Handle linear and quadratic cells together without dividing by zero."""
+        from pyresample.bilinear._base import _solve_quadratic
+
+        a = np.array([0., 0., 1., 0.])
+        b = np.array([2., -4., 0., 0.])
+        c = np.array([-.5, 3., -.25, 0.])
+        with np.errstate(divide="raise", invalid="raise"):
+            roots = _solve_quadratic(a, b, c)
+        np.testing.assert_allclose(roots, [.25, .75, .5, np.nan])
+
     def test_solve_quadratic(self):
         """Test solving quadratic equation."""
         from pyresample.bilinear._base import _calc_abc, _solve_quadratic
