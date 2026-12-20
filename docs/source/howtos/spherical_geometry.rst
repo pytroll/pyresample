@@ -58,6 +58,47 @@ It can be tested if a (lon, lat) point is inside a GeometryDefinition
  >>> print((0, -90) in area_def)
  True
 
+Trace the boundary of a grid
+----------------------------
+
+Use :meth:`~pyresample.geometry.AreaDefinition.boundary` to follow the
+outermost pixel centres. For example, a 4 by 6 grid has 16 distinct
+boundary pixels because each pair of neighbouring sides shares a corner.
+The first pixel centre is half a pixel inside the upper left edge.
+
+.. doctest::
+
+ >>> from pyresample import create_area_def
+ >>> grid = create_area_def("example", "EPSG:4326", shape=(4, 6),
+ ...                        area_extent=(-3, -2, 3, 2))
+ >>> boundary = grid.boundary(force_clockwise=True)
+ >>> boundary.vertices.shape
+ (16, 2)
+ >>> boundary.vertices[0].tolist()
+ [-2.5, 1.5]
+
+Use ``contour()`` for separate longitude and latitude arrays in degrees.
+For spherical intersections, use ``contour_poly`` instead. Its vertices
+are in radians and the order of the points determines which side of the
+boundary is inside the polygon. This is why the example requests
+clockwise ordering.
+
+.. doctest::
+
+ >>> lon, lat = boundary.contour()
+ >>> np.testing.assert_allclose(boundary.vertices, np.column_stack((lon, lat)))
+ >>> np.testing.assert_allclose(boundary.contour_poly.vertices,
+ ...                            np.deg2rad(boundary.vertices))
+
+For large grids, ``vertices_per_side`` controls how many points to
+sample along each side, including both corners. Sampling fewer points
+can change the shape of the polygon where the edges curve.
+
+.. doctest::
+
+ >>> grid.boundary(vertices_per_side=3).vertices.shape
+ (8, 2)
+
 
 Satellite swath coverage over area of interest
 ----------------------------------------------
@@ -72,10 +113,9 @@ satellite passes. See trollschedule_ how to generate a list of satellite overpas
 `area_def` is an :class:`~pyresample.geometry.AreaDefinition` object.
 
  >>> from pyresample.spherical_utils import GetNonOverlapUnions
- >>> from pyresample.boundary import AreaDefBoundary
-
- >>> area_boundary = AreaDefBoundary(area_def, frequency=100) # doctest: +SKIP
- >>> area_boundary = area_boundary.contour_poly # doctest: +SKIP
+ >>> outline = area_def.boundary(force_clockwise=True)
+ >>> outline.decimate(100)
+ >>> area_boundary = outline.contour_poly
 
  >>> list_of_polygons = []
  >>> for mypass in passes: # doctest: +SKIP
