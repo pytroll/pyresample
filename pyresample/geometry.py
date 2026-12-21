@@ -2691,30 +2691,30 @@ class AreaDefinition(_ProjectionDefinition):
         return self[yslice, xslice]
 
     def __getitem__(self, key):
-        """Apply slices to the area_extent and size of the area."""
-        yslice, xslice = key
-        # Get actual values, replace Nones
-        yindices = yslice.indices(self.height)
-        total_rows = int((yindices[1] - yindices[0]) / yindices[2])
-        ystopactual = yindices[1] - (yindices[1] - 1) % yindices[2]
-        xindices = xslice.indices(self.width)
-        total_cols = int((xindices[1] - xindices[0]) / xindices[2])
-        xstopactual = xindices[1] - (xindices[1] - 1) % xindices[2]
-        yslice = slice(yindices[0], ystopactual, yindices[2])
-        xslice = slice(xindices[0], xstopactual, xindices[2])
+        """Slice the grid, keeping the outer edges of the first and last selected pixels.
 
-        new_area_extent = ((self.pixel_upper_left[0] + (xslice.start - 0.5) * self.pixel_size_x),
-                           (self.pixel_upper_left[1] - (yslice.stop - 0.5) * self.pixel_size_y),
-                           (self.pixel_upper_left[0] + (xslice.stop - 0.5) * self.pixel_size_x),
-                           (self.pixel_upper_left[1] - (yslice.start - 0.5) * self.pixel_size_y))
+        Raises:
+            ValueError: If either slice is empty.
+        """
+        yslice, xslice = key
+        rows = range(self.height)[yslice]
+        cols = range(self.width)[xslice]
+        if not rows or not cols:
+            raise ValueError("Cannot create an area from an empty slice.")
+
+        # Reversing an axis also reverses which edge of each pixel bounds the area.
+        half_col = math.copysign(0.5, cols.step)
+        half_row = math.copysign(0.5, rows.step)
+        new_area_extent = (self.pixel_upper_left[0] + (cols[0] - half_col) * self.pixel_size_x,
+                           self.pixel_upper_left[1] - (rows[-1] + half_row) * self.pixel_size_y,
+                           self.pixel_upper_left[0] + (cols[-1] + half_col) * self.pixel_size_x,
+                           self.pixel_upper_left[1] - (rows[0] - half_row) * self.pixel_size_y)
 
         new_area = AreaDefinition(self.area_id, self.description,
                                   self.proj_id, self.crs,
-                                  total_cols,
-                                  total_rows,
-                                  new_area_extent)
-        new_area.crop_offset = (self.crop_offset[0] + yslice.start,
-                                self.crop_offset[1] + xslice.start)
+                                  len(cols), len(rows), new_area_extent)
+        new_area.crop_offset = (self.crop_offset[0] + rows[0],
+                                self.crop_offset[1] + cols[0])
         return new_area
 
     def geocentric_resolution(self, ellps='WGS84', radius=None):
