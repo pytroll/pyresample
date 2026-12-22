@@ -92,7 +92,7 @@ def _hash_args(args: tuple[Any]) -> str:
         if isinstance(arg, (AreaDefinition, LegacyAreaDefinition)):
             arg = hash(arg)
         hashable_args.append(arg)
-    arg_hash = hashlib.sha1()  # nosec
+    arg_hash = hashlib.sha1(usedforsecurity=False)
     arg_hash.update(json.dumps(tuple(hashable_args)).encode("utf8"))
     return arg_hash.hexdigest()
 
