@@ -735,7 +735,7 @@ def _convert_coordinate_for_metered_units(var, units: str, src_crs: CRS, dst_crs
         return var
     tmp_proj_dict = src_crs.to_dict()
     tmp_proj_dict['units'] = units
-    transformer = Transformer.from_crs(tmp_proj_dict, dst_crs)
+    transformer = Transformer.from_crs(tmp_proj_dict, dst_crs, always_xy=True)
     return transformer.transform(*var)
 
 
