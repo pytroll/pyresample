@@ -21,7 +21,7 @@ import unittest
 
 import numpy as np
 
-from pyresample.spherical import Arc, CCoordinate, SCoordinate, SphPolygon
+from pyresample.spherical import Arc, CCoordinate, SCoordinate, SphPolygon, _next_polygon_intersection
 
 VERTICES_TEST_IS_INSIDE1 = np.array([[-1.54009253, 82.62402855],
                                      [3.4804808, 82.8105746],
@@ -707,3 +707,35 @@ class TestSphericalPolygon(unittest.TestCase):
         self.assertAlmostEqual(poly_inter.radius, poly_inner.radius)
         # Well, now when we are at it.
         self.assertAlmostEqual(poly_inter.area(), poly_inner.area())
+
+def test_polygon_intersection_keeps_nearby_endpoints():
+    """The extended great circles meet within the tolerance of both starts."""
+    query = Arc(SCoordinate(1.000006, 0), SCoordinate(1.003, 0))
+    close = Arc(SCoordinate(0.999994, 6e-10), SCoordinate(0.997, 3e-7))
+    distant = [Arc(SCoordinate(i / 10, 0.3), SCoordinate(i / 10, 0.4)) for i in range(16)]
+    arcs = [*distant, close]
+
+    expected, _ = query.get_next_intersection(arcs)
+    actual, other = _next_polygon_intersection(query, arcs)
+    assert other is close
+    np.testing.assert_array_equal(actual.vertices, expected.vertices)
+
+
+def test_polygon_intersection_order_across_dateline():
+    """The first and next crossing remain ordered along the query arc."""
+    def edge(start, end):
+        return Arc(SCoordinate(*np.deg2rad(start)), SCoordinate(*np.deg2rad(end)))
+
+    query = edge((170, 70), (-170, 70))
+    before = edge((175, 65), (175, 78))
+    after = edge((-175, 65), (-175, 78))
+    arcs = [edge((i, 0), (i, 10)) for i in range(16)] + [after, before]
+
+    first, first_arc = _next_polygon_intersection(query, arcs)
+    second, second_arc = _next_polygon_intersection(query, arcs, first)
+    assert first_arc is before
+    assert second_arc is after
+    expected, _ = query.get_next_intersection(arcs)
+    expected_next, _ = query.get_next_intersection(arcs, expected)
+    np.testing.assert_array_equal(first.vertices, expected.vertices)
+    np.testing.assert_array_equal(second.vertices, expected_next.vertices)
