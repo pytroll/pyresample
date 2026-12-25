@@ -707,3 +707,104 @@ class TestSphericalPolygon(unittest.TestCase):
         self.assertAlmostEqual(poly_inter.radius, poly_inner.radius)
         # Well, now when we are at it.
         self.assertAlmostEqual(poly_inter.area(), poly_inner.area())
+
+    def test_self_intersecting_polygon_terminates_symmetrically(self):
+        """Test that intersection/union with a self-intersecting polygon terminates (#329).
+
+        Both ``bowtie.intersection(box)`` and ``box.intersection(bowtie)`` enter a
+        closed cycle after a non-cycle initial crossing (infinite loop prior to #329 fix).
+        """
+        bowtie = SphPolygon(np.deg2rad(np.array([[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 10.0]])))
+        box = SphPolygon(np.deg2rad(np.array([[2.0, -2.0], [2.0, 12.0], [8.0, 12.0], [8.0, -2.0]])))
+
+        inter_ab = bowtie.intersection(box)
+        inter_ba = box.intersection(bowtie)
+        assert inter_ab is not None
+        assert inter_ba is not None
+        assert len(inter_ab.vertices) == 5
+        np.testing.assert_allclose(inter_ab.vertices, inter_ba.vertices)
+        self.assertAlmostEqual(inter_ab.area(), 0.01257676, places=6)
+
+        union_ab = bowtie.union(box)
+        union_ba = box.union(bowtie)
+        assert union_ab is not None
+        assert union_ba is not None
+        self.assertAlmostEqual(union_ab.area(), union_ba.area())
+
+    def test_lasso_swath_matches_reversed_argument_order(self):
+        """Test self-intersecting polygons with a pre-cycle lead-in tail (#329).
+
+        Covers both ``intersection`` (``swath``/``aoi`` hangs on main in both orders)
+        and ``union`` (``lasso``/``rect`` hangs on main in both orders), verifying
+        termination and symmetric results.
+        """
+        # Self-intersecting ribbon whose initial crossing with ``aoi`` leads into a
+        # closed cycle rather than returning to the initial crossing.
+        swath = SphPolygon(
+            np.deg2rad(
+                np.array(
+                    [
+                        [-5.0, 2.0],
+                        [5.0, 8.0],
+                        [15.0, 8.0],
+                        [15.0, 2.0],
+                        [5.0, 2.0],
+                        [12.0, 10.0],
+                        [12.0, 0.0],
+                        [-5.0, 0.0],
+                    ]
+                )
+            )
+        )
+        aoi = SphPolygon(np.deg2rad(np.array([[0.0, -1.0], [0.0, 11.0], [10.0, 11.0], [10.0, -1.0]])))
+
+        inter_ab = swath.intersection(aoi)
+        inter_ba = aoi.intersection(swath)
+        assert inter_ab is not None
+        assert inter_ba is not None
+        assert inter_ab.area() > 0
+        self.assertAlmostEqual(inter_ab.area(), inter_ba.area())
+
+        union_ab = swath.union(aoi)
+        union_ba = aoi.union(swath)
+        assert union_ab is not None
+        assert union_ba is not None
+        self.assertAlmostEqual(union_ab.area(), union_ba.area())
+
+        # Asymmetric lasso whose union (sign=+1) enters a non-initial cycle and hangs on main.
+        lasso = SphPolygon(
+            np.deg2rad(
+                np.array(
+                    [[0.0, 5.0], [10.0, 5.0], [10.0, 10.0], [5.0, 0.0], [12.0, 0.0], [12.0, 12.0], [0.0, 12.0]]
+                )
+            )
+        )
+        rect = SphPolygon(np.deg2rad(np.array([[2.0, 2.0], [2.0, 8.0], [8.0, 8.0], [8.0, 2.0]])))
+        lasso_union_ab = lasso.union(rect)
+        lasso_union_ba = rect.union(lasso)
+        assert lasso_union_ab is not None
+        assert lasso_union_ba is not None
+        assert len(lasso_union_ab.vertices) == 4
+        self.assertAlmostEqual(lasso_union_ab.area(), lasso_union_ba.area())
+
+    def test_bool_oper_returns_none_for_unclosed_or_degenerate_walk(self):
+        """Test that ``_bool_oper`` returns None when the walk cannot close or has < 3 nodes."""
+        from unittest import mock
+
+        sq1 = SphPolygon(np.deg2rad(np.array([[0.0, 0.0], [0.0, 10.0], [10.0, 10.0], [10.0, 0.0]])))
+        sq2 = SphPolygon(np.deg2rad(np.array([[5.0, 5.0], [5.0, 15.0], [15.0, 15.0], [15.0, 5.0]])))
+
+        # Unclosed walk (inter is None mid-walk) -> None without AttributeError/ValueError
+        with mock.patch.object(SphPolygon, "_find_intersection_nodes", return_value=None):
+            assert sq1.intersection(sq2) is None
+
+        # Degenerate 2-node cycle -> None rather than invalid SphPolygon
+        two_nodes = [SCoordinate(0.0, 0.0), SCoordinate(0.1, 0.1)]
+        with mock.patch.object(SphPolygon, "_find_intersection_nodes", return_value=two_nodes):
+            assert sq1.intersection(sq2) is None
+
+        # Open walk helper logs warning and returns None when unclosed; trims closing dup when closed
+        p0, p1, p2 = SCoordinate(0.0, 0.0), SCoordinate(0.1, 0.0), SCoordinate(0.1, 0.1)
+        with self.assertLogs("pyresample.spherical", level="WARNING"):
+            assert SphPolygon._close_open_walk([p0, p1, p2]) is None
+        assert SphPolygon._close_open_walk([p0, p1, p2, p0]) == [p0, p1, p2]
