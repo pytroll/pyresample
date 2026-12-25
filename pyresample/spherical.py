@@ -663,7 +663,37 @@ class SphPolygon:
             return None
 
         nodes = self._find_intersection_nodes(inter, edge1, edge2, arcs1, arcs2, sign)
+        if nodes is None or len(nodes) < 3:
+            return None
         return SphPolygon(np.array([(node.lon, node.lat) for node in nodes]), radius=self.radius)
+
+    @staticmethod
+    def _trim_closing_duplicates(nodes):
+        """Remove trailing vertices that duplicate the opening vertex of a closed ring."""
+        while len(nodes) > 1 and nodes[-1] == nodes[0]:
+            nodes = nodes[:-1]
+        return nodes
+
+    @staticmethod
+    def _extract_revisited_cycle(visited, nodes, inter, active_edge, other_edge):
+        """Return the closed node cycle if ``(inter, active_edge, other_edge)`` was already visited.
+
+        Discards any pre-cycle lead-in tail (``nodes[:start_idx]``) when a walk on a
+        self-intersecting polygon enters a cycle that does not return to ``nodes[0]``.
+        """
+        edge_key = (id(active_edge), id(other_edge))
+        for start_idx, prev_inter in visited.get(edge_key, ()):
+            if prev_inter == inter:
+                return SphPolygon._trim_closing_duplicates(nodes[start_idx:])
+        return None
+
+    @staticmethod
+    def _close_open_walk(nodes):
+        """Close a walk that exhausted all edges without a next intersection, or return None."""
+        if len(nodes) > 2 and nodes[-1] == nodes[0]:
+            return SphPolygon._trim_closing_duplicates(nodes)
+        logger.warning("Spherical polygon boolean walk did not close; returning None.")
+        return None
 
     @staticmethod
     def _find_intersection_nodes(inter, edge1, edge2, arcs1, arcs2, sign):
@@ -673,6 +703,7 @@ class SphPolygon:
 
         # starting from the intersection, follow the edges of one of the polygons
         nodes = []
+        visited = {}
         while True:
             arcs1 = rotate_arcs(edge1, arcs1)
             arcs2 = rotate_arcs(edge2, arcs2)
@@ -687,21 +718,25 @@ class SphPolygon:
                 arcs1, arcs2 = arcs2, arcs1
                 narcs1, narcs2 = narcs2, narcs1
 
+            active_edge, other_edge = arcs1[0], arcs2[0]
+            cycle = SphPolygon._extract_revisited_cycle(visited, nodes, inter, active_edge, other_edge)
+            if cycle is not None:
+                return cycle
+            visited.setdefault((id(active_edge), id(other_edge)), []).append((len(nodes), inter))
+
             nodes.append(inter)
 
             for edge1 in narcs1:
                 inter, edge2 = edge1.get_next_intersection(narcs2, inter)
                 if inter is not None:
                     break
-                elif len(nodes) > 0 and edge1.end not in [nodes[-1], nodes[0]]:
+                elif edge1.end != nodes[-1]:
                     nodes.append(edge1.end)
 
-            if inter is None and len(nodes) > 2 and nodes[-1] == nodes[0]:
-                nodes = nodes[:-1]
-                break
+            if inter is None:
+                return SphPolygon._close_open_walk(nodes)
             if inter == nodes[0]:
-                break
-        return nodes
+                return SphPolygon._trim_closing_duplicates(nodes)
 
     def union(self, other):
         """Return the union of this and `other` polygon.
