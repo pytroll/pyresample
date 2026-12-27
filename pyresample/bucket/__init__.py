@@ -247,6 +247,13 @@ class BucketResampler(object):
             invalid_mask = invalid_mask | np.isnan(data)
         weights = da.where(invalid_mask, 0, data)
 
+        # Each block's histogram accumulates in the weights' dtype. Promote
+        # narrow integers before that step, as NumPy sum does, to avoid overflow
+        # that depends on the input chunk sizes.
+        if weights.dtype.kind in "iu" and weights.dtype.itemsize < np.dtype(np.intp).itemsize:
+            accumulator_dtype = np.uintp if weights.dtype.kind == "u" else np.intp
+            weights = weights.astype(accumulator_dtype)
+
         # Rechunk indices to match the data chunking
         if weights.chunks != self.idxs.chunks:
             self.idxs = da.rechunk(self.idxs, weights.chunks)
