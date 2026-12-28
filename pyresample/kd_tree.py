@@ -618,7 +618,15 @@ def get_sample_from_neighbour_info(resample_type, output_shape, data,
 
     # Handle empty result set
     if valid_input_size == 0 or valid_output_size == 0:
-        return _get_empty_sample(data, output_shape, is_multi_channel, fill_value)
+        empty_res = _get_empty_sample(data, output_shape, is_multi_channel, fill_value)
+        if with_uncert:
+            empty_shape = empty_res.shape
+            stddev = np.ma.array(np.full(empty_shape, np.nan), mask=np.ones(empty_shape, dtype=bool))
+            count = np.zeros(empty_shape)
+            if np.ma.isMA(empty_res):
+                count = np.ma.array(count, mask=empty_res.mask)
+            return empty_res, stddev, count
+        return empty_res
 
     _validate_input_array(data, valid_input_index)
     _validate_resampler_type(resample_type, weight_funcs)

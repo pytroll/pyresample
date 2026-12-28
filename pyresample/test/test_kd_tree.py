@@ -98,6 +98,33 @@ class Test(unittest.TestCase):
         self.assertAlmostEqual(stddev[0], expected_stddev, 5)
         self.assertEqual(count[0], expected_count)
 
+    def test_empty_sample_with_uncert(self):
+        data = np.ones((5, 5), dtype=np.float64)
+        for fill_value in (0, None):
+            res, stddev, count = kd_tree.get_sample_from_neighbour_info(
+                'custom',
+                (4, 3),
+                data,
+                valid_input_index=np.zeros((5, 5), dtype=bool),
+                valid_output_index=np.zeros(12, dtype=bool),
+                index_array=np.empty((0,), dtype=int),
+                distance_array=np.empty((0,), dtype=float),
+                weight_funcs=lambda r: np.exp(-(r ** 2)),
+                fill_value=fill_value,
+                with_uncert=True,
+            )
+            self.assertEqual(res.shape, (4, 3))
+            self.assertEqual(stddev.shape, (4, 3))
+            self.assertEqual(count.shape, (4, 3))
+            self.assertTrue(np.ma.isMA(stddev))
+            self.assertTrue(np.all(stddev.mask))
+            if fill_value is None:
+                self.assertTrue(np.ma.isMA(res))
+                self.assertTrue(np.ma.isMA(count))
+                self.assertTrue(np.all(count.mask))
+            else:
+                self.assertTrue(np.all(count == 0))
+
     def test_custom_uncert(self):
         def wf(dist):
             return 1 - dist / 100000.0
