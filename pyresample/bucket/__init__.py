@@ -283,6 +283,9 @@ class BucketResampler(object):
 
         out_shape = self.target_area.shape
 
+        if fill_value is not None and not np.isnan(fill_value):
+            data = da.where(data == fill_value, np.nan, data)
+
         statistics = da.from_delayed(
             _get_statistics(statistic_method, data, self.idxs, out_shape),
             shape=out_shape,
@@ -299,12 +302,15 @@ class BucketResampler(object):
         ----------
         data : Numpy or Dask array
             Data to be binned.
+        fill_value : float
+            Fill value of the input data marking missing/invalid values.
+            Default: np.nan
         skipna : boolean (optional)
-                If True, skips NaN values for the minimum calculation
-                (similarly to Numpy's `nanmin`). Buckets containing only NaN are set to zero.
-                If False, sets the bucket to NaN if one or more NaN values are present in the bucket
+                If True, skips missing values (NaN or fill_value) for the minimum calculation
+                (similarly to Numpy's `nanmin`). Buckets containing only missing values are set to NaN.
+                If False, sets the bucket to NaN if one or more missing values are present in the bucket
                 (similarly to Numpy's `min`).
-                In both cases, empty buckets are set to 0.
+                In both cases, empty buckets are set to NaN.
                 Default: True
 
         Returns
@@ -322,12 +328,15 @@ class BucketResampler(object):
         ----------
         data : Numpy or Dask array
             Data to be binned.
+        fill_value : float
+            Fill value of the input data marking missing/invalid values.
+            Default: np.nan
         skipna : boolean (optional)
-                If True, skips NaN values for the maximum calculation
-                (similarly to Numpy's `nanmax`). Buckets containing only NaN are set to zero.
-                If False, sets the bucket to NaN if one or more NaN values are present in the bucket
+                If True, skips missing values (NaN or fill_value) for the maximum calculation
+                (similarly to Numpy's `nanmax`). Buckets containing only missing values are set to NaN.
+                If False, sets the bucket to NaN if one or more missing values are present in the bucket
                 (similarly to Numpy's `max`).
-                In both cases, empty buckets are set to 0.
+                In both cases, empty buckets are set to NaN.
                 Default: True
 
         Returns
@@ -354,14 +363,14 @@ class BucketResampler(object):
         data : Numpy or Dask array
             Data to be binned.
         fill_value : number (optional)
-            Value to use for empty buckets or all-NaN buckets.
+            Fill value of the input data marking missing/invalid values.
         skipna : boolean (optional)
-            If True, skips NaN values for the maximum calculation
-            (similarly to Numpy's `nanmax`). Buckets containing only NaN are
-            set to fill value.
-            If False, sets the bucket to NaN if one or more NaN values are present in the bucket
+            If True, skips missing values (NaN or fill_value) for the maximum calculation
+            (similarly to Numpy's `nanmax`). Buckets containing only missing values are
+            set to NaN.
+            If False, sets the bucket to NaN if one or more missing values are present in the bucket
             (similarly to Numpy's `max`).
-            In both cases, empty buckets are set to fill value.
+            In both cases, empty buckets are set to NaN.
             Default: True
 
         Returns
