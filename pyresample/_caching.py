@@ -62,7 +62,7 @@ class JSONCacheHelper:
         json_path = base_cache_dir / f"{arg_hash}.json"
         if not json_path.is_file():
             res = self._callable(*args)
-            json_path.parent.mkdir(exist_ok=True)
+            json_path.parent.mkdir(parents=True, exist_ok=True)
             with open(json_path, "w") as json_cache:
                 json.dump(res, json_cache, cls=_JSONEncoderWithSlice)
 
