@@ -24,6 +24,7 @@ import numpy as np
 from pyresample import geometry
 from pyresample.data_reduce import (
     get_valid_index_from_cartesian_grid,
+    get_valid_index_from_lonlat_boundaries,
     get_valid_index_from_lonlat_grid,
     swath_from_cartesian_grid,
     swath_from_lonlat_boundaries,
@@ -158,3 +159,17 @@ class Test(unittest.TestCase):
         cross_sum = data.sum()
         expected = 999000000.0
         self.assertAlmostEqual(cross_sum, expected)
+
+    def test_reduce_pole_with_boundary_point_at_zero_longitude(self):
+        """Test that a boundary point at exactly 0 degrees doesn't switch off the reduction."""
+        size = 101  # an odd size puts the middle of the bottom side at 0 degrees
+        area_def = geometry.AreaDefinition('north_pole', '', '',
+                                           {'proj': 'stere', 'lat_0': 90, 'lat_ts': 60, 'lon_0': 0, 'ellps': 'WGS84'},
+                                           size, size, (-3e6, -3e6, 3e6, 3e6))
+        boundary_lons, boundary_lats = area_def.get_boundary_lonlats()
+        assert 0.0 in boundary_lons.side3
+
+        valid_index = get_valid_index_from_lonlat_boundaries(boundary_lons, boundary_lats,
+                                                             np.array([10., 100., -80., 10.]),
+                                                             np.array([85., 70., 0., -45.]), 50000)
+        np.testing.assert_array_equal(valid_index, [True, True, False, False])
