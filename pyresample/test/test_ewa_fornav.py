@@ -265,3 +265,126 @@ def test_fornav_input_fill_differs_from_output_fill(dtype, input_fill, output_fi
     is_fill = np.isnan(out) if np.isnan(output_fill) else out == output_fill
     assert ((out == 1) | is_fill).all(), "Input fill was used as valid data"
     assert is_fill.any(), "Expected some output fill cells"
+
+
+def _small_fornav_case(swath_shape=(4, 5), grid_shape=(3, 3), dtype=np.float32):
+    """Build a small, self-consistent fornav input set covering the grid."""
+    rows = np.empty(swath_shape, dtype=np.float32)
+    rows[:] = np.linspace(-0.5, grid_shape[0] - 0.5, swath_shape[0])[:, None]
+    cols = np.empty(swath_shape, dtype=np.float32)
+    cols[:] = np.linspace(-0.5, grid_shape[1] - 0.5, swath_shape[1])
+    data = np.ones(swath_shape, dtype=dtype)
+    out = np.empty(grid_shape, dtype=dtype)
+    return cols, rows, data, out
+
+
+def test_fornav_wrapper_small_valid_case():
+    """Test that the shape validation accepts consistent arrays."""
+    from pyresample.ewa import _fornav
+    cols, rows, data, out = _small_fornav_case()
+    valid = _fornav.fornav_wrapper(cols, rows, (data, data.copy()), (out, out.copy()), np.nan, np.nan, 2)
+    assert len(valid) == 2
+    assert valid[0] > 0
+
+
+@pytest.mark.parametrize(
+    ("case", "match"),
+    [
+        ("rows_shape", r"rows_array shape \(4, 4\) does not match cols_array shape \(4, 5\)"),
+        ("input_shape", r"input_arrays\[0\] shape \(2, 5\) does not match cols_array"),
+        ("second_input_shape", r"input_arrays\[1\] shape \(4, 6\) does not match cols_array"),
+        ("input_ndim", r"input_arrays\[0\] must be 2-dimensional"),
+        ("second_output_smaller",
+         r"output_arrays\[1\] shape \(3, 3\) does not match output_arrays\[0\] shape \(5, 5\)"),
+        ("output_ndim", r"output_arrays\[0\] must be 2-dimensional"),
+        ("input_not_contiguous", "not C-contiguous"),
+        ("output_not_contiguous", "not C-contiguous"),
+    ],
+)
+def test_fornav_wrapper_rejects_inconsistent_arrays(case, match):
+    """Test that mismatched array shapes raise instead of overrunning buffers (#809)."""
+    from pyresample.ewa import _fornav
+    cols, rows, data, out = _small_fornav_case()
+    inputs = (data, data.copy())
+    outputs = (out, out.copy())
+    if case == "rows_shape":
+        rows = np.ascontiguousarray(rows[:, :4])
+    elif case == "input_shape":
+        inputs = (data[:2].copy(), data.copy())
+    elif case == "second_input_shape":
+        inputs = (data, np.ones((4, 6), dtype=data.dtype))
+    elif case == "input_ndim":
+        inputs = (data.ravel(), data.copy())
+    elif case == "second_output_smaller":
+        # The reporter's case: the grid size comes from the first output only
+        cols, rows, data, _ = _small_fornav_case(swath_shape=(4, 5), grid_shape=(5, 5))
+        inputs = (data, data.copy())
+        outputs = (np.empty((5, 5), dtype=data.dtype), np.empty((3, 3), dtype=data.dtype))
+    elif case == "output_ndim":
+        outputs = (out.ravel(), out.copy())
+    elif case == "input_not_contiguous":
+        wide = np.ones((4, 10), dtype=data.dtype)
+        inputs = (wide[:, ::2], data.copy())
+    elif case == "output_not_contiguous":
+        wide = np.empty((3, 6), dtype=out.dtype)
+        outputs = (out, wide[:, ::2])
+
+    with pytest.raises(ValueError, match=match):
+        _fornav.fornav_wrapper(cols, rows, inputs, outputs, np.nan, np.nan, 2)
+
+
+def test_fornav_weights_and_sums_wrapper_valid_case():
+    """Test that the shape validation accepts consistent arrays."""
+    from pyresample.ewa import _fornav
+    cols, rows, data, out = _small_fornav_case()
+    weights = np.zeros(out.shape, dtype=np.float32)
+    accums = np.zeros(out.shape, dtype=np.float32)
+    assert _fornav.fornav_weights_and_sums_wrapper(cols, rows, data, weights, accums, np.nan, np.nan, 2)
+    assert (weights > 0).any()
+
+
+@pytest.mark.parametrize(
+    ("case", "match"),
+    [
+        ("rows_shape", r"rows_array shape \(4, 4\) does not match cols_array"),
+        ("input_shape", r"input_array shape \(2, 5\) does not match cols_array"),
+        ("accums_shape", r"grid_accums shape \(2, 3\) does not match grid_weights shape \(3, 3\)"),
+    ],
+)
+def test_fornav_weights_and_sums_wrapper_rejects_inconsistent_arrays(case, match):
+    """Test that mismatched array shapes raise instead of overrunning buffers (#809)."""
+    from pyresample.ewa import _fornav
+    cols, rows, data, out = _small_fornav_case()
+    weights = np.zeros(out.shape, dtype=np.float32)
+    accums = np.zeros(out.shape, dtype=np.float32)
+    if case == "rows_shape":
+        rows = np.ascontiguousarray(rows[:, :4])
+    elif case == "input_shape":
+        data = data[:2].copy()
+    elif case == "accums_shape":
+        accums = np.zeros((2, 3), dtype=np.float32)
+
+    with pytest.raises(ValueError, match=match):
+        _fornav.fornav_weights_and_sums_wrapper(cols, rows, data, weights, accums, np.nan, np.nan, 2)
+
+
+@pytest.mark.parametrize(
+    ("weights_shape", "accums_shape", "match"),
+    [
+        ((3, 3), (3, 3), None),
+        ((2, 3), (3, 3), r"grid_weights shape \(2, 3\) does not match output_array shape \(3, 3\)"),
+        ((3, 3), (3, 2), r"grid_accums shape \(3, 2\) does not match output_array shape \(3, 3\)"),
+    ],
+)
+def test_write_grid_image_single_shape_validation(weights_shape, accums_shape, match):
+    """Test that mismatched array shapes raise instead of overrunning buffers (#809)."""
+    from pyresample.ewa import _fornav
+    out = np.empty((3, 3), dtype=np.float32)
+    weights = np.ones(weights_shape, dtype=np.float32)
+    accums = np.full(accums_shape, 2.0, dtype=np.float32)
+    if match is None:
+        assert _fornav.write_grid_image_single(out, weights, accums, np.nan) == out.size
+        np.testing.assert_allclose(out, 2.0)
+        return
+    with pytest.raises(ValueError, match=match):
+        _fornav.write_grid_image_single(out, weights, accums, np.nan)

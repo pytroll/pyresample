@@ -211,6 +211,15 @@ cdef int fornav(unsigned int * valid_list, size_t chan_count, size_t swath_cols,
     return 0
 
 
+def _check_array_shape(name, arr, expected_shape, reference_name):
+    """Raise a ValueError if ``arr`` is not 2D with shape ``expected_shape``."""
+    if arr.ndim != 2:
+        raise ValueError(f"{name} must be 2-dimensional, got {arr.ndim} dimensions")
+    if tuple(arr.shape) != tuple(expected_shape):
+        raise ValueError(f"{name} shape {tuple(arr.shape)} does not match "
+                         f"{reference_name} shape {tuple(expected_shape)}")
+
+
 @cython.boundscheck(False)
 @cython.wraparound(False)
 def fornav_wrapper(numpy.ndarray[cr_dtype, ndim=2, mode='c'] cols_array,
@@ -265,13 +274,28 @@ def fornav_wrapper(numpy.ndarray[cr_dtype, ndim=2, mode='c'] cols_array,
     cdef size_t num_outputs = len(output_arrays)
     cdef size_t swath_cols = cols_array.shape[1]
     cdef size_t swath_rows = cols_array.shape[0]
-    cdef size_t grid_cols = output_arrays[0].shape[1]
-    cdef size_t grid_rows = output_arrays[0].shape[0]
+    cdef size_t grid_cols
+    cdef size_t grid_rows
     cdef unsigned int i
     if num_items != num_outputs:
         raise ValueError("Must have same number of inputs and outputs")
     if num_items <= 0:
         raise ValueError("No input arrays given")
+
+    # The C++ code trusts these sizes and runs without bounds checking, so
+    # every array must match them exactly (see #809).
+    swath_shape = (swath_rows, swath_cols)
+    _check_array_shape("rows_array", rows_array, swath_shape, "cols_array")
+    for i in range(num_items):
+        _check_array_shape(f"input_arrays[{i}]", input_arrays[i], swath_shape, "cols_array")
+    if output_arrays[0].ndim != 2:
+        raise ValueError(f"output_arrays[0] must be 2-dimensional, got {output_arrays[0].ndim} dimensions")
+    grid_rows = output_arrays[0].shape[0]
+    grid_cols = output_arrays[0].shape[1]
+    grid_shape = (grid_rows, grid_cols)
+    for i in range(num_items):
+        _check_array_shape(f"output_arrays[{i}]", output_arrays[i], grid_shape, "output_arrays[0]")
+
     if rows_per_scan < 2 or swath_rows % rows_per_scan != 0:
         raise ValueError("EWA requires 2 or more rows_per_scan and must be a factor of the total number of input rows")
 
@@ -282,7 +306,7 @@ def fornav_wrapper(numpy.ndarray[cr_dtype, ndim=2, mode='c'] cols_array,
     if not all(input_array.dtype == in_type for input_array in input_arrays):
         raise ValueError("Input arrays must all be of the same data type")
     if not all(output_array.dtype == out_type for output_array in output_arrays):
-        raise ValueError("Input arrays must all be of the same data type")
+        raise ValueError("Output arrays must all be of the same data type")
 
     cdef void** input_pointer = NULL
     cdef void** output_pointer = NULL
@@ -298,9 +322,10 @@ def fornav_wrapper(numpy.ndarray[cr_dtype, ndim=2, mode='c'] cols_array,
     cdef numpy.float32_t output_fill_f32
     cdef numpy.float64_t output_fill_f64
     cdef numpy.int8_t output_fill_i8
-    cdef numpy.ndarray[numpy.float32_t, ndim= 2] tmp_arr_f32
-    cdef numpy.ndarray[numpy.float64_t, ndim= 2] tmp_arr_f64
-    cdef numpy.ndarray[numpy.int8_t, ndim= 2] tmp_arr_i8
+    # mode='c': the pointers below are indexed as C-contiguous memory
+    cdef numpy.ndarray[numpy.float32_t, ndim=2, mode='c'] tmp_arr_f32
+    cdef numpy.ndarray[numpy.float64_t, ndim=2, mode='c'] tmp_arr_f64
+    cdef numpy.ndarray[numpy.int8_t, ndim=2, mode='c'] tmp_arr_i8
     cdef cr_dtype[:, ::1] tmp_arr
 
     try:
@@ -502,6 +527,11 @@ def fornav_weights_and_sums_wrapper(numpy.ndarray[cr_dtype, ndim=2, mode='c'] co
     cdef size_t grid_cols = grid_weights.shape[1]
     cdef size_t grid_rows = grid_weights.shape[0]
     cdef unsigned int i
+    # The C++ code runs without bounds checking (see #809)
+    swath_shape = (swath_rows, swath_cols)
+    _check_array_shape("rows_array", rows_array, swath_shape, "cols_array")
+    _check_array_shape("input_array", input_array, swath_shape, "cols_array")
+    _check_array_shape("grid_accums", grid_accums, (grid_rows, grid_cols), "grid_weights")
     if rows_per_scan < 2 or swath_rows % rows_per_scan != 0:
         raise ValueError("EWA requires 2 or more rows_per_scan and must be a factor of the total number of input rows")
 
@@ -535,6 +565,10 @@ def write_grid_image_single(numpy.ndarray[grid_dtype, ndim=2, mode='c'] output_a
     cdef size_t grid_cols = <size_t>output_array.shape[1]
     cdef size_t grid_rows = <size_t>output_array.shape[0]
     cdef unsigned int result
+    # The C++ code runs without bounds checking (see #809)
+    grid_shape = (grid_rows, grid_cols)
+    _check_array_shape("grid_weights", grid_weights, grid_shape, "output_array")
+    _check_array_shape("grid_accums", grid_accums, grid_shape, "output_array")
     with nogil:
         result = write_grid_image(& output_array[0, 0], output_fill, grid_cols, grid_rows,
                                   & grid_accums[0, 0], & grid_weights[0, 0], mwm, weight_sum_min)
