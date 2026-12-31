@@ -24,6 +24,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 """Resampling swath data to uniform grid using an Elliptical Weighted Averaging
 (EWA) algorithm."""
+from libc.limits cimport INT_MAX
 from libc.stdlib cimport calloc, free, malloc
 
 import numpy
@@ -221,6 +222,14 @@ def _check_swath_width(swath_cols):
         raise ValueError(f"EWA requires a swath at least 3 columns wide, got {swath_cols}")
 
 
+def _check_weight_count(unsigned int weight_count):
+    """Raise a ValueError if ``weight_count`` is outside what the C++ weight table supports."""
+    # The weight table holds weight_count + 1 entries and its size is stored in
+    # a C ``int``, so larger values overflow in the C++ code (see #807).
+    if weight_count < 2 or weight_count > INT_MAX - 1:
+        raise ValueError(f"weight_count must be between 2 and {INT_MAX - 1}, got {weight_count}")
+
+
 def _check_array_shape(name, arr, expected_shape, reference_name):
     """Raise a ValueError if ``arr`` is not 2D with shape ``expected_shape``."""
     if arr.ndim != 2:
@@ -260,6 +269,7 @@ def fornav_wrapper(numpy.ndarray[cr_dtype, ndim=2, mode='c'] cols_array,
     :param rows_per_scan: number of input swath rows making up one scan line or all of the rows in the swath
     :param weight_count: number of elements to create in the gaussian weight
                          table. Default is 10000. Must be at least 2
+                         and less than 2**31 - 1
     :param weight_min: the minimum value to store in the last position of the
                        weight table. Default is 0.01, which, with a
                        `weight_distance_max` of 1.0 produces a weight of 0.01
@@ -309,6 +319,7 @@ def fornav_wrapper(numpy.ndarray[cr_dtype, ndim=2, mode='c'] cols_array,
     if rows_per_scan < 2 or swath_rows % rows_per_scan != 0:
         raise ValueError("EWA requires 2 or more rows_per_scan and must be a factor of the total number of input rows")
     _check_swath_width(swath_cols)
+    _check_weight_count(weight_count)
 
     cdef numpy.dtype in_type = input_arrays[0].dtype
     cdef numpy.dtype out_type = output_arrays[0].dtype
@@ -513,6 +524,7 @@ def fornav_weights_and_sums_wrapper(numpy.ndarray[cr_dtype, ndim=2, mode='c'] co
     :param rows_per_scan: number of input swath rows making up one scan line or all of the rows in the swath
     :param weight_count: number of elements to create in the gaussian weight
                          table. Default is 10000. Must be at least 2
+                         and less than 2**31 - 1
     :param weight_min: the minimum value to store in the last position of the
                        weight table. Default is 0.01, which, with a
                        `weight_distance_max` of 1.0 produces a weight of 0.01
@@ -546,6 +558,7 @@ def fornav_weights_and_sums_wrapper(numpy.ndarray[cr_dtype, ndim=2, mode='c'] co
     if rows_per_scan < 2 or swath_rows % rows_per_scan != 0:
         raise ValueError("EWA requires 2 or more rows_per_scan and must be a factor of the total number of input rows")
     _check_swath_width(swath_cols)
+    _check_weight_count(weight_count)
 
     cdef cr_dtype * cols_pointer = &cols_array[0, 0]
     cdef cr_dtype * rows_pointer = &rows_array[0, 0]

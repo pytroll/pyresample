@@ -1,5 +1,6 @@
 #include "Python.h"
 #include <stddef.h>
+#include <limits.h>
 #include "math.h"
 #include "numpy/arrayobject.h"
 #include "numpy/npy_math.h"
@@ -27,6 +28,11 @@ int initialize_weight(size_t chan_count, unsigned int weight_count, weight_type 
     // must be at least 2
     return -1;
   }
+  if (weight_count > (unsigned int)INT_MAX - 1) {
+    // ewaw->count is a signed int and the table holds weight_count + 1 entries,
+    // so larger values would go negative or wrap the allocation size (see #807)
+    return -1;
+  }
   if (weight_min <= 0.0) {
     // must be greater than 0
     return -1;
@@ -40,12 +46,12 @@ int initialize_weight(size_t chan_count, unsigned int weight_count, weight_type 
   // `wtab[(int)(q * qfactor)]` and no bounds check. With q < qmax and qfactor = count / qmax
   // the index is at most `count`, and only reaches it through float rounding; that last entry
   // is a copy of the entry before it.
-  ewaw->wtab = (weight_type *)calloc(weight_count + 1, sizeof(weight_type));
+  ewaw->wtab = (weight_type *)calloc((size_t)weight_count + 1, sizeof(weight_type));
   if (!ewaw->wtab) {
     return -1;
   }
 
-  ewaw->count = weight_count;
+  ewaw->count = (int)weight_count;
   ewaw->min = weight_min;
   ewaw->distance_max = weight_distance_max;
   ewaw->delta_max = weight_delta_max;
