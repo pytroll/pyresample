@@ -24,8 +24,48 @@ import unittest
 
 import numpy as np
 import pytest
+import xarray as xr
+from pyproj import CRS
 
 from pyresample.test.utils import TEST_FILES_PATH
+
+
+@pytest.mark.parametrize("projection, parameters", [
+    pytest.param("EPSG:4087", {"resolution": xr.DataArray([2000, 3000])}, id="resolution"),
+    pytest.param(CRS.from_proj4("+proj=eqc +lat_ts=17 +lon_0=11 +datum=WGS84 +units=m"),
+                 {"width": np.int64(8), "height": np.int32(5), "optimize_projection": True}, id="shape"),
+    pytest.param({"lon_0": np.float64(11.5)}, {"area_extent": np.array([0, 0, 16000, 10000], dtype=np.float32)},
+                 id="extent"),
+    pytest.param({"proj": "utm", "datum": "WGS84"},
+                 {"resolution": xr.DataArray([2, 3], attrs={"units": "km"})}, id="utm-resolution"),
+    pytest.param({"proj": "utm", "datum": "WGS84"},
+                 {"area_extent": xr.DataArray([470, 4500, 520, 4550], attrs={"units": "km"})}, id="utm-extent"),
+])
+def test_dynamic_area_dump_round_trip(projection, parameters):
+    """Preserve the known parameters of a dynamic area across a YAML round trip."""
+    from pyresample.area_config import load_area_from_string
+    from pyresample.geometry import DynamicAreaDefinition
+
+    area = DynamicAreaDefinition("sample", "Dynamic sample", projection, **parameters)
+    restored = load_area_from_string(area.dump())
+
+    assert isinstance(restored, DynamicAreaDefinition)
+    assert restored.area_id == area.area_id
+    assert restored.description == area.description
+    assert restored.shape == area.shape
+    assert restored.optimize_projection == area.optimize_projection
+    if isinstance(projection, dict):
+        # Incomplete projections cannot be interpreted as a CRS until freeze time.
+        assert restored._projection == projection
+    else:
+        assert CRS(restored._projection) == CRS(projection)
+    for name in ("resolution", "area_extent"):
+        original = getattr(area, name)
+        actual = getattr(restored, name)
+        if isinstance(original, xr.DataArray) and original.attrs:
+            xr.testing.assert_identical(actual, original)
+        else:
+            np.testing.assert_array_equal(actual, original)
 
 
 class TestLegacyAreaParser(unittest.TestCase):

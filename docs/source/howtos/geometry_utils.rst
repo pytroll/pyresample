@@ -492,6 +492,9 @@ Writing to disk
 To write an area definition to a yaml file to disk use the :func:`~pyresample.geometry.AreaDefinition.dump` function
 of the :class:`~pyresample.geometry.AreaDefinition`.
 
+Use :meth:`~pyresample.geometry.DynamicAreaDefinition.dump` to save the known settings of a dynamic area before
+freezing it. Call either ``dump()`` method without a filename to get the YAML as a string.
+
 Loading from netCDF/CF
 ----------------------
 ``AreaDefinition`` objects can be loaded from netCDF CF_ files with function :func:`~pyresample.utils.cf.load_cf_area`.
