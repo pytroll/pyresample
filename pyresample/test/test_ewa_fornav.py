@@ -388,3 +388,37 @@ def test_write_grid_image_single_shape_validation(weights_shape, accums_shape, m
         return
     with pytest.raises(ValueError, match=match):
         _fornav.write_grid_image_single(out, weights, accums, np.nan)
+
+
+@pytest.mark.parametrize("swath_cols", [0, 1, 2])
+def test_fornav_wrapper_rejects_narrow_swath(swath_cols):
+    """Test that swaths too narrow for EWA raise instead of overrunning buffers (#810)."""
+    from pyresample.ewa import _fornav
+    cols, rows, data, out = _small_fornav_case()
+    cols = np.ascontiguousarray(cols[:, :swath_cols])
+    rows = np.ascontiguousarray(rows[:, :swath_cols])
+    data = np.ascontiguousarray(data[:, :swath_cols])
+    with pytest.raises(ValueError, match="at least 3 columns wide"):
+        _fornav.fornav_wrapper(cols, rows, (data,), (out,), np.nan, np.nan, 2)
+
+
+@pytest.mark.parametrize("swath_cols", [0, 1, 2])
+def test_fornav_weights_and_sums_wrapper_rejects_narrow_swath(swath_cols):
+    """Test that swaths too narrow for EWA raise instead of overrunning buffers (#810)."""
+    from pyresample.ewa import _fornav
+    cols, rows, data, out = _small_fornav_case()
+    cols = np.ascontiguousarray(cols[:, :swath_cols])
+    rows = np.ascontiguousarray(rows[:, :swath_cols])
+    data = np.ascontiguousarray(data[:, :swath_cols])
+    weights = np.zeros(out.shape, dtype=np.float32)
+    accums = np.zeros(out.shape, dtype=np.float32)
+    with pytest.raises(ValueError, match="at least 3 columns wide"):
+        _fornav.fornav_weights_and_sums_wrapper(cols, rows, data, weights, accums, np.nan, np.nan, 2)
+
+
+def test_fornav_wrapper_minimum_swath_width():
+    """Test that the narrowest supported swath still resamples."""
+    from pyresample.ewa import _fornav
+    cols, rows, data, out = _small_fornav_case(swath_shape=(4, 3), grid_shape=(3, 3))
+    valid = _fornav.fornav_wrapper(cols, rows, (data,), (out,), np.nan, np.nan, 2)
+    assert valid[0] > 0

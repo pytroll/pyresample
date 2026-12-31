@@ -137,6 +137,14 @@ int compute_ewa_parameters(size_t swath_cols, size_t swath_rows, CR_TYPE *uimg, 
   unsigned int col;
   ewa_parameters *this_ewap;
 
+  // The column loop below needs a left and right neighbor for every interior column and
+  // the final copies assume at least one interior column, so narrower swaths would wrap
+  // colsm1 around and read/write outside uimg, vimg and ewap (see #810). The row
+  // difference needs at least two rows.
+  if (swath_cols < 3 || swath_rows < 2) {
+    return -1;
+  }
+
   qmax = ewaw->qmax;
   distance_max = ewaw->distance_max;
   delta_max = ewaw->delta_max;

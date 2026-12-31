@@ -211,6 +211,16 @@ cdef int fornav(unsigned int * valid_list, size_t chan_count, size_t swath_cols,
     return 0
 
 
+def _check_swath_width(swath_cols):
+    """Raise a ValueError if the swath is too narrow to compute EWA parameters.
+
+    The parameters for each column come from the difference of its left and
+    right neighbors, so at least 3 columns are needed (see #810).
+    """
+    if swath_cols < 3:
+        raise ValueError(f"EWA requires a swath at least 3 columns wide, got {swath_cols}")
+
+
 def _check_array_shape(name, arr, expected_shape, reference_name):
     """Raise a ValueError if ``arr`` is not 2D with shape ``expected_shape``."""
     if arr.ndim != 2:
@@ -298,6 +308,7 @@ def fornav_wrapper(numpy.ndarray[cr_dtype, ndim=2, mode='c'] cols_array,
 
     if rows_per_scan < 2 or swath_rows % rows_per_scan != 0:
         raise ValueError("EWA requires 2 or more rows_per_scan and must be a factor of the total number of input rows")
+    _check_swath_width(swath_cols)
 
     cdef numpy.dtype in_type = input_arrays[0].dtype
     cdef numpy.dtype out_type = output_arrays[0].dtype
@@ -534,6 +545,7 @@ def fornav_weights_and_sums_wrapper(numpy.ndarray[cr_dtype, ndim=2, mode='c'] co
     _check_array_shape("grid_accums", grid_accums, (grid_rows, grid_cols), "grid_weights")
     if rows_per_scan < 2 or swath_rows % rows_per_scan != 0:
         raise ValueError("EWA requires 2 or more rows_per_scan and must be a factor of the total number of input rows")
+    _check_swath_width(swath_cols)
 
     cdef cr_dtype * cols_pointer = &cols_array[0, 0]
     cdef cr_dtype * rows_pointer = &rows_array[0, 0]
