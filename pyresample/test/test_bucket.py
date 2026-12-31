@@ -319,7 +319,7 @@ def test_get_abs_max(resampler):
 
 @pytest.mark.parametrize("method, expected", [("min", -7.), ("max", 3.), ("abs_max", -7.)])
 @pytest.mark.parametrize("skipna", [True, False])
-@pytest.mark.parametrize("chunks", [1, 2, 6])
+@pytest.mark.parametrize("chunks", [None, 1, 2, 6])
 @pytest.mark.parametrize("use_xarray", [False, True])
 def test_get_extrema_skipna(method, expected, skipna, chunks, use_xarray):
     """Test mixed, all-NaN, empty and valid buckets without eager computation."""
@@ -329,7 +329,9 @@ def test_get_extrema_skipna(method, expected, skipna, chunks, use_xarray):
     lats = da.from_array(np.array([1., 2., 3., 1., -1., 20.]), chunks=2)
     resampler = bucket.BucketResampler(area, lons, lats)
     # Three samples share a bucket; the last NaN is outside the target area.
-    data = da.from_array(np.array([np.nan, -7., 3., 5., np.nan, np.nan]), chunks=chunks)
+    data = np.array([np.nan, -7., 3., 5., np.nan, np.nan])
+    if chunks is not None:
+        data = da.from_array(data, chunks=chunks)
     if use_xarray:
         data = xr.DataArray(data)
 
