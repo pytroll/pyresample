@@ -422,3 +422,32 @@ def test_fornav_wrapper_minimum_swath_width():
     cols, rows, data, out = _small_fornav_case(swath_shape=(4, 3), grid_shape=(3, 3))
     valid = _fornav.fornav_wrapper(cols, rows, (data,), (out,), np.nan, np.nan, 2)
     assert valid[0] > 0
+
+
+@pytest.mark.parametrize("weight_count", [0, 1, 2**31 - 1, 2**31, 2**32 - 1])
+def test_fornav_wrapper_rejects_invalid_weight_count(weight_count):
+    """Test that out-of-range weight counts raise instead of overflowing the weight table (#807)."""
+    from pyresample.ewa import _fornav
+    cols, rows, data, out = _small_fornav_case()
+    with pytest.raises(ValueError, match="weight_count must be between 2 and"):
+        _fornav.fornav_wrapper(cols, rows, (data,), (out,), np.nan, np.nan, 2, weight_count=weight_count)
+
+
+@pytest.mark.parametrize("weight_count", [0, 1, 2**31 - 1, 2**31, 2**32 - 1])
+def test_fornav_weights_and_sums_wrapper_rejects_invalid_weight_count(weight_count):
+    """Test that out-of-range weight counts raise instead of overflowing the weight table (#807)."""
+    from pyresample.ewa import _fornav
+    cols, rows, data, out = _small_fornav_case()
+    weights = np.zeros(out.shape, dtype=np.float32)
+    accums = np.zeros(out.shape, dtype=np.float32)
+    with pytest.raises(ValueError, match="weight_count must be between 2 and"):
+        _fornav.fornav_weights_and_sums_wrapper(cols, rows, data, weights, accums, np.nan, np.nan, 2,
+                                                weight_count=weight_count)
+
+
+def test_fornav_wrapper_small_weight_count():
+    """Test that the smallest allowed weight count still resamples."""
+    from pyresample.ewa import _fornav
+    cols, rows, data, out = _small_fornav_case()
+    valid = _fornav.fornav_wrapper(cols, rows, (data,), (out,), np.nan, np.nan, 2, weight_count=2)
+    assert valid[0] > 0
