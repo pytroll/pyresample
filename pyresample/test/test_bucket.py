@@ -260,6 +260,80 @@ def test_get_count(resampler):
     assert resampler.counts is not None
 
 
+@pytest.mark.parametrize("method, expected", [
+    ("min", [[-8., np.nan], [np.nan, -3.]]),
+    ("max", [[5., np.nan], [np.nan, 7.]]),
+    ("abs_max", [[-8., np.nan], [np.nan, 7.]]),
+])
+@pytest.mark.parametrize("dtype", [np.float32, np.int16])
+@pytest.mark.parametrize("chunks", [1, 4, 12])
+def test_extrema_across_chunks(method, expected, dtype, chunks):
+    """Reduce repeated hits, skipping out-of-area values and preserving empty buckets."""
+    area = create_area_def('test', {'proj': 'latlong'}, width=2, height=2, center=(0, 0), resolution=10)
+    lons = np.array([-1., 1., -1., 20.] * 3)
+    lats = np.array([1., -1., 1., 20.] * 3)
+    resampler = bucket.BucketResampler(area, lons, lats)
+    data = da.from_array(np.array([1, 7, 5, 90, -8, 2, 0, -90, 4, -3, 3, 90], dtype=dtype), chunks=chunks)
+
+    with dask.config.set(scheduler=CustomScheduler(max_computes=0)):
+        result = getattr(resampler, 'get_' + method)(data)
+
+    actual = result.compute()
+    assert actual.dtype == result.dtype == np.float64
+    np.testing.assert_equal(actual, expected)
+
+
+@pytest.mark.parametrize("chunks", [1, 6])
+def test_extrema_partial_grids(monkeypatch, chunks):
+    """Reduce independently without allocating one full target grid per tiny chunk."""
+    area = create_area_def('test', {'proj': 'latlong'}, width=2, height=2, center=(0, 0), resolution=10)
+    lons = np.ones(24)
+    resampler = bucket.BucketResampler(area, lons, lons)
+    values = np.array([np.nan] * 8 + [np.inf, -np.inf, 2., np.nan] * 4)
+    data = da.from_array(values, chunks=chunks)
+    sizes = []
+    original = bucket._bucket_extrema
+
+    def record(data, *args, **kwargs):
+        sizes.append(data.size)
+        return original(data, *args, **kwargs)
+
+    monkeypatch.setattr(bucket, '_bucket_extrema', record)
+    lazy_result = resampler.get_max(data)
+    assert sizes == []
+    result = lazy_result.compute(scheduler='synchronous')
+    np.testing.assert_equal(result, [[np.nan, np.inf], [np.nan, np.nan]])
+    assert sum(sizes) == data.size
+    assert 1 < len(sizes) <= data.size // area.size
+
+
+@pytest.mark.parametrize("method", ["min", "max", "abs_max"])
+@pytest.mark.parametrize("chunks", [1, 2])
+def test_extrema_signalling_nan(method, chunks):
+    """A signalling NaN must never mask a finite value when skipping NaNs."""
+    area = create_area_def('test', {'proj': 'latlong'}, width=1, height=1, center=(0, 0), resolution=10)
+    resampler = bucket.BucketResampler(area, np.ones(2), np.ones(2))
+    values = np.array([2., 0.], dtype=np.float64)
+    values.view(np.uint64)[1] = 0x7ff0000000000001
+    data = da.from_array(values, chunks=chunks)
+
+    with np.errstate(invalid='raise'):
+        result = getattr(resampler, 'get_' + method)(data).compute(scheduler='synchronous')
+    np.testing.assert_equal(result, [[2.]])
+
+
+@pytest.mark.parametrize("chunks", [1, 3])
+def test_extrema_masked_chunk_metadata(chunks):
+    """A delayed source may omit the mask from the metadata."""
+    area = create_area_def('test', {'proj': 'latlong'}, width=1, height=1, center=(0, 0), resolution=10)
+    resampler = bucket.BucketResampler(area, np.ones(3), np.ones(3))
+    values = np.ma.array([1., -10., 2.], mask=[False, True, False])
+    delayed = dask.delayed(lambda: values)()
+    data = da.from_delayed(delayed, shape=(3,), dtype=float).rechunk(chunks)
+
+    np.testing.assert_equal(resampler.get_min(data).compute(), [[1.]])
+
+
 def _get_min_result(resampler, data, **kwargs):
     """Compute the bucket average with kwargs and check that no dask computation is performed."""
     with dask.config.set(scheduler=CustomScheduler(max_computes=0)):
