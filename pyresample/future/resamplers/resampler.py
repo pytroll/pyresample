@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 def hash_dict(the_dict: dict, existing_hash: Optional[HASH] = None) -> HASH:
     """Calculate a hash for a dictionary and optionally update an existing hash."""
     if existing_hash is None:
-        existing_hash = hashlib.sha1()  # nosec: B324
+        existing_hash = hashlib.sha1(usedforsecurity=False)
     existing_hash.update(json.dumps(the_dict, sort_keys=True).encode('utf-8'))
     return existing_hash
 
