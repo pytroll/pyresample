@@ -197,11 +197,11 @@ def proj_area_attrs_section(area: 'geom.AreaDefinition') -> str: # noqa F821
     attrs_icon = _icon("icon-file-text2")
 
     area_attrs = ("<dl>"
-                  f"<dt>Area name</dt><dd>{area.area_id}</dd>"
-                  f"<dt>Description</dt><dd>{area.description}</dd>"
-                  f"<dt>Projection</dt><dd>{proj_str}</dd>"
+                  f"<dt>Area name</dt><dd>{escape(str(area.area_id))}</dd>"
+                  f"<dt>Description</dt><dd>{escape(str(area.description))}</dd>"
+                  f"<dt>Projection</dt><dd>{escape(proj_str)}</dd>"
                   f"<dt>Width/Height</dt><dd>{area.width}/{area.height} Pixel</dd>"
-                  f"<dt>{resolution_bp_name}</dt><dd>{resolution_str} {area_units}</dd>"
+                  f"<dt>{resolution_bp_name}</dt><dd>{resolution_str} {escape(str(area_units))}</dd>"
                   f"<dt>Extent (ll_x, ll_y, ur_x, ur_y)</dt>"
                   f"<dd>{tuple(round(float(x), 4) for x in area.area_extent)}</dd>"
                   "</dl>"
@@ -252,9 +252,9 @@ def swath_area_attrs_section(area: 'geom.SwathDefinition') -> str: # noqa F821
 
     area_attrs = ("<dl>"
                   # f"<dt>Area name</dt><dd>{area_name}</dd>"
-                  f"<dt>Description</dt><dd>{area_name}</dd>"
+                  f"<dt>Description</dt><dd>{escape(area_name)}</dd>"
                   f"<dt>Width/Height</dt><dd>{width}/{height} Pixel</dd>"
-                  f"<dt>Resolution XxY (SSP)</dt><dd>{resolution_str} {area_units}</dd>"
+                  f"<dt>Resolution XxY (SSP)</dt><dd>{escape(resolution_str)} {escape(area_units)}</dd>"
                   "</dl>"
                   )
 
@@ -265,8 +265,8 @@ def swath_area_attrs_section(area: 'geom.SwathDefinition') -> str: # noqa F821
         area_attrs += _obj_repr(dss, header_components=[""], sections=[datavar_section(dss.data_vars)])
     else:
         with np.printoptions(threshold=50):
-            lons = f"{area.lons}".replace("\n", "<br>")
-            lats = f"{area.lats}".replace("\n", "<br>")
+            lons = escape(f"{area.lons}").replace("\n", "<br>")
+            lats = escape(f"{area.lats}").replace("\n", "<br>")
             area_attrs += ("<div class='xr-wrap', style='display:none'>"
                            "<div class='xr-header'></div>"
                            "<ul class='xr-sections'>"

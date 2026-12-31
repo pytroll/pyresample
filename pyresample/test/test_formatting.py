@@ -102,3 +102,28 @@ def test_swath_area_attrs_section_w_xarray(create_test_swath):
     swath_def = _gen_swath_def_xarray_dask(create_test_swath)
     res = swath_area_attrs_section(swath_def)
     assert "class=\'xr-text-repr-fallback\'" in res
+
+
+def test_area_repr_escapes_user_strings():
+    """Test that area name, description, and projection are HTML-escaped."""
+    from pyresample.geometry import AreaDefinition
+    area_id = "<script>alert(1)</script>"
+    description = "<img src=x onerror=alert(1)>"
+    area_def = AreaDefinition(area_id, description, "",
+                              {"proj": "merc", "lon_0": 0, "units": "m", "ellps": "WGS84"},
+                              10, 10, (-1000.0, -1000.0, 1000.0, 1000.0))
+    res = area_repr(area_def, include_static_files=False, map_content="")
+    assert area_id not in res
+    assert description not in res
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in res
+    assert "&lt;img src=x onerror=alert(1)&gt;" in res
+
+
+def test_swath_area_attrs_section_escapes_sensor(create_test_swath):
+    """Test that the swath sensor name is HTML-escaped."""
+    swath_def = _gen_swath_def_xarray_dask(create_test_swath)
+    sensor = "<script>alert(1)</script>"
+    swath_def.lons.attrs["sensor"] = sensor
+    res = swath_area_attrs_section(swath_def)
+    assert sensor not in res
+    assert "&lt;script&gt;alert(1)&lt;/script&gt; Swath" in res
