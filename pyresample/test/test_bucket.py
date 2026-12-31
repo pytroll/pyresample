@@ -194,6 +194,26 @@ def test_get_sum_valid_data(resampler, adef):
     np.testing.assert_array_equal(result, _get_sum_result(resampler, data))
 
 
+@pytest.mark.parametrize("dtype, value", [(np.uint8, 200), (np.int16, 30000)])
+@pytest.mark.parametrize("chunk_size", [1, 2, 4])
+@pytest.mark.parametrize("method", ["get_sum", "get_average"])
+def test_get_sum_and_average_of_small_integers(dtype, value, chunk_size, method):
+    """The sum and average of integer pixels must not depend on input chunking."""
+    target = create_area_def("bucket", {"proj": "latlong"}, width=2, height=2,
+                             area_extent=(-10, -10, 10, 10))
+    lons = np.full(4, -5.)
+    lats = np.full(4, 5.)
+    resampler = bucket.BucketResampler(target, lons, lats)
+    values = da.from_array(np.full(4, value, dtype=dtype), chunks=chunk_size)
+
+    with dask.config.set(scheduler=CustomScheduler(max_computes=0)):
+        result = getattr(resampler, method)(values)
+
+    expected = ([[4 * value, 0], [0, 0]] if method == "get_sum"
+                else [[value, np.nan], [np.nan, np.nan]])
+    np.testing.assert_allclose(result.compute(), expected)
+
+
 def _equal_or_both_nan(val1, val2):
     return val1 == val2 or (np.isnan(val1) and np.isnan(val2))
 
