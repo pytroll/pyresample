@@ -598,11 +598,20 @@ def get_sample_from_neighbour_info(resample_type, output_shape, data,
         Set undetermined pixels to this value.
         If fill_value is None a masked array is returned
         with undetermined pixels masked
+    with_uncert : bool, optional
+        If True, also return uncertainty estimates.
 
     Returns
     -------
     result : numpy array
         Source data resampled to target geometry
+    result, stddev, count : numpy array, numpy array, numpy array
+        Returned when ``with_uncert`` is True.
+        ``stddev`` is the standard deviation of the resampled values.
+        ``count`` is the number of contributing samples per pixel.
+        If the neighbour search is empty, ``result`` is filled or masked as
+        usual, ``stddev`` is a fully masked array of NaNs, and ``count`` is
+        zeros, or a masked zero array when ``fill_value`` is None.
     """
     if data.ndim > 2 and data.shape[0] * data.shape[1] == valid_input_index.size:
         data = data.reshape(data.shape[0] * data.shape[1], data.shape[2])
@@ -618,7 +627,15 @@ def get_sample_from_neighbour_info(resample_type, output_shape, data,
 
     # Handle empty result set
     if valid_input_size == 0 or valid_output_size == 0:
-        return _get_empty_sample(data, output_shape, is_multi_channel, fill_value)
+        empty_res = _get_empty_sample(data, output_shape, is_multi_channel, fill_value)
+        if with_uncert:
+            empty_shape = empty_res.shape
+            stddev = np.ma.array(np.full(empty_shape, np.nan), mask=np.ones(empty_shape, dtype=bool))
+            count = np.zeros(empty_shape)
+            if np.ma.isMA(empty_res):
+                count = np.ma.array(count, mask=empty_res.mask)
+            return empty_res, stddev, count
+        return empty_res
 
     _validate_input_array(data, valid_input_index)
     _validate_resampler_type(resample_type, weight_funcs)

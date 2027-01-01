@@ -1015,3 +1015,31 @@ class TestXArrayResamplerNN(unittest.TestCase):
         # actual = res.values
         # expected = TODO
         # np.testing.assert_allclose(actual, expected)
+
+
+def test_empty_sample_with_uncert():
+    data = np.ones((5, 5), dtype=np.float64)
+    for fill_value in (0, None):
+        res, stddev, count = kd_tree.get_sample_from_neighbour_info(
+            'custom',
+            (4, 3),
+            data,
+            valid_input_index=np.zeros((5, 5), dtype=bool),
+            valid_output_index=np.zeros(12, dtype=bool),
+            index_array=np.empty((0,), dtype=int),
+            distance_array=np.empty((0,), dtype=float),
+            weight_funcs=lambda r: np.exp(-(r ** 2)),
+            fill_value=fill_value,
+            with_uncert=True,
+        )
+        assert res.shape == (4, 3)
+        assert stddev.shape == (4, 3)
+        assert count.shape == (4, 3)
+        assert np.ma.isMA(stddev)
+        assert np.all(stddev.mask)
+        if fill_value is None:
+            assert np.ma.isMA(res)
+            assert np.ma.isMA(count)
+            assert np.all(count.mask)
+        else:
+            assert np.all(count == 0)
