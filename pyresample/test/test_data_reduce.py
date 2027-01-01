@@ -158,3 +158,21 @@ class Test(unittest.TestCase):
         cross_sum = data.sum()
         expected = 999000000.0
         self.assertAlmostEqual(cross_sum, expected)
+
+    def test_reduce_rotated_polar_grid(self):
+        """A projected left edge need not be the western edge of the grid."""
+        for central_meridian in (0, -140):
+            with self.subTest(central_meridian=central_meridian):
+                area = geometry.AreaDefinition.from_extent(
+                    'polar',
+                    {'proj': 'stere', 'lat_0': 90, 'lat_ts': 70,
+                     'lon_0': central_meridian, 'datum': 'WGS84'},
+                    (3, 3), (-450000, 1850000, 450000, 2550000),
+                )
+                lon, lat = area.get_lonlats()
+                # Include the grid centers, a point far south, and an invalid longitude.
+                keep = get_valid_index_from_lonlat_grid(
+                    lon, lat, np.append(lon, [lon[1, 1], np.nan]),
+                    np.append(lat, [0, lat[1, 1]]), 1000,
+                )
+                np.testing.assert_array_equal(keep, [True] * 9 + [False, False])

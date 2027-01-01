@@ -289,19 +289,29 @@ def _get_valid_index(lons_side1, lons_side2, lons_side3, lons_side4,
         # Covers no poles
         valid_lats = (lats >= lat_min_buffered) * (lats <= lat_max_buffered)
 
-        if lons_side2.min() > lons_side4.max():
-            # No date line crossing
-            valid_lons = (lons >= lon_min_buffered) * \
-                (lons <= lon_max_buffered)
-        else:
-            # Date line crossing
-            seg1 = (lons >= lon_min_buffered) * (lons <= 180)
-            seg2 = (lons <= lon_max_buffered) * (lons >= -180)
-            valid_lons = seg1 + seg2
-
+        valid_lons = _get_valid_lon_index(
+            (lons_side1, lons_side2, lons_side3, lons_side4), lons, lon_min_buffered, lon_max_buffered)
         valid_index = valid_lats * valid_lons
     else:
         # Covers both poles don't reduce
         valid_index = np.ones(lons.size, dtype=bool)
 
     return valid_index
+
+
+def _get_valid_lon_index(sides, lons, lon_min_buffered, lon_max_buffered):
+    """Filter by longitude if the left and right edges bound the footprint."""
+    right, left = sides[1], sides[3]
+    direct = right.min() > left.max()
+    lon_span = float(right.max()) - float(left.min()) + (0 if direct else 360)
+    if lon_span >= 180:
+        # Grid columns need not run west to east. If the footprint fits in
+        # a semicircle, its apparent wide interval can cut through the grid.
+        edge = np.concatenate(sides, dtype=float)
+        if np.ptp(edge) < 180 or np.ptp(edge % 360) < 180:
+            return (lons >= -180) & (lons <= 180)
+
+    if direct:
+        return (lons >= lon_min_buffered) & (lons <= lon_max_buffered)
+    # The selected longitude interval crosses the date line.
+    return ((lons >= lon_min_buffered) & (lons <= 180)) | ((lons >= -180) & (lons <= lon_max_buffered))
