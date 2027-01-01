@@ -227,6 +227,20 @@ class TestAreaSlicer(unittest.TestCase):
         assert x_slice.start >= 0 and x_slice.stop <= 200
         assert y_slice.start >= 0 and y_slice.stop <= 200
 
+    def test_contained_area_flipped_in_both_directions(self):
+        """Test slicing with an area to contain that is rotated by 180 degrees."""
+        src_area = create_area_def("src", "EPSG:3035", width=60, height=40,
+                                   area_extent=(3000000, 2000000, 3600000, 2400000))
+        dst_area = create_area_def("dst", "EPSG:3035", width=21, height=17,
+                                   area_extent=(3100000, 2050000, 3450000, 2350000))
+        flipped_dst_area = dst_area.copy(area_extent=(3450000, 2350000, 3100000, 2050000))
+
+        slices = create_slicer(src_area, flipped_dst_area).get_slices()
+
+        # same ground and pixels, so the same source slices as for the unflipped area
+        assert slices == create_slicer(src_area, dst_area).get_slices()
+
+
 class TestSwathSlicer(unittest.TestCase):
     """Test the get_slice function when input is a swath."""
 
