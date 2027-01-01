@@ -1036,6 +1036,28 @@ class TestAreaDefinition:
                                                               area_extent[3]))
         assert reduced_area.shape == (928, 928)
 
+    @pytest.mark.parametrize("rows, cols, shape, extent", [
+        (slice(1, 6, 2), slice(2, 10, 3), (3, 3), (2, 1, 9, 6)),
+        (slice(1, 7, 2), slice(2, 8, 3), (3, 2), (2, 1, 6, 6)),
+        (slice(1, 2, 3), slice(2, 3, 4), (1, 1), (2, 5, 3, 6)),
+        (slice(5, 0, -2), slice(8, 0, -3), (3, 3), (9, 6, 2, 1)),
+    ])
+    def test_striding_with_offset(self, create_test_area, rows, cols, shape, extent):
+        """Include the first and last selected pixels, even for a partial final step."""
+        area = create_test_area("EPSG:4326", 10, 7, (0, 0, 10, 7))
+
+        subset = area[rows, cols]
+
+        assert subset.shape == shape
+        assert subset.area_extent == extent
+        assert subset.crop_offset == (rows.start, cols.start)
+
+    def test_empty_slice(self, create_test_area):
+        """An empty selection cannot define a grid."""
+        area = create_test_area("EPSG:4326", 10, 7, (0, 0, 10, 7))
+        with pytest.raises(ValueError, match="empty slice"):
+            area[2:2, :]
+
     def test_get_lonlats_options(self, create_test_area):
         """Test that lotlat options are respected."""
         area_def = create_test_area(
