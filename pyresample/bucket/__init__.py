@@ -19,6 +19,7 @@
 
 import logging
 import math
+from functools import partial
 
 import dask
 import dask.array as da
@@ -92,6 +93,54 @@ def _get_sorted_indices_and_data(statistic_method, data, idxs):
     return (idxs_sorted, data_sorted)
 
 
+def _bucket_extrema(data, idxs, operation, out_size):
+    """Reduce one source chunk to a row of bucket extrema."""
+    extrema = np.full(out_size, np.nan, dtype=np.result_type(data.dtype, np.float64))
+    # Out-of-area indices are negative and must not wrap around the output.
+    # Filter signalling NaNs too. A delayed task can yield masked values
+    # even if its metadata advertises ordinary NumPy chunks.
+    valid = np.ma.filled((idxs >= 0) & (idxs < out_size) & ~np.isnan(data), False)
+    if not valid.all():
+        data, idxs = data[valid], idxs[valid]
+
+    # A repeated index must see every observation, including earlier
+    # updates to the same bucket in this chunk.
+    operation.at(extrema, idxs, data.astype(extrema.dtype, copy=False))
+    return extrema[np.newaxis, :]
+
+
+def _merge_extrema(grids, axis, keepdims, *, operation):
+    """Combine grids without warning on empty and all-NaN buckets."""
+    return operation.reduce(grids, axis=axis, keepdims=keepdims)
+
+
+def _reduce_extrema(statistic_method, data, idxs, out_shape):
+    """Combine independent partial grids for real-valued NumPy chunks."""
+    # Keep the existing path if we cannot bound the partial grids, or if
+    # NumPy's in-place reductions would discard a mask or array semantics.
+    if (not math.isfinite(data.size) or data.dtype.kind not in 'biuf'
+            or type(data._meta) is not np.ndarray or type(idxs._meta) is not np.ndarray):
+        return da.from_delayed(_get_statistics(statistic_method, data, idxs, out_shape),
+                               shape=out_shape, dtype=np.float64)
+
+    out_size = math.prod(out_shape)
+    # Each partial result has one value per target cell. Coalesce small chunks
+    # to keep the total size of the partial grids proportional to the input.
+    if data.numblocks[0] > 1 and data.numblocks[0] * out_size > data.size:
+        data = data.rechunk(max(out_size, data.chunksize[0]))
+        idxs = idxs.rechunk(data.chunks)
+
+    func = np.fmin if statistic_method == 'min' else np.fmax
+    dtype = np.result_type(data.dtype, np.float64)
+    partials = da.map_blocks(
+        _bucket_extrema, data, idxs, operation=func, out_size=out_size,
+        chunks=(1, out_size), new_axis=1, dtype=dtype, meta=np.empty((0, 0), dtype=dtype))
+    if partials.numblocks[0] == 1:
+        return partials.reshape(out_shape)
+    merge = partial(_merge_extrema, operation=func)
+    return da.reduction(partials, merge, merge, axis=0, dtype=dtype).reshape(out_shape)
+
+
 class BucketResampler(object):
     """Bucket resampler.
 
@@ -99,6 +148,10 @@ class BucketResampler(object):
     when aggregating data to coarser scale grids.
 
     Source longitudes and latitudes can be NumPy or Dask arrays.
+
+    For real-valued NumPy chunks, minimums and maximums are computed in
+    parallel over the source chunks and then combined. Each partial grid
+    covers the target area, so small source chunks may be grouped together.
 
     Below are examples how to use the resampler.
 
@@ -283,10 +336,7 @@ class BucketResampler(object):
 
         out_shape = self.target_area.shape
 
-        statistics = da.from_delayed(
-            _get_statistics(statistic_method, data, self.idxs, out_shape),
-            shape=out_shape,
-            dtype=np.float64)
+        statistics = _reduce_extrema(statistic_method, data, self.idxs, out_shape)
 
         statistics = self._mask_bins_with_nan_if_not_skipna(
             skipna, np.isnan(data), self.target_area.size, statistics.ravel(), np.nan)
@@ -343,11 +393,6 @@ class BucketResampler(object):
 
         Returns for each bin the original signed value which has the largest
         absolute value.
-
-        .. warning::
-
-            The slow :meth:`pandas.DataFrame.groupby` method is temporarily used here,
-            as the `dask_groupby <https://github.com/dcherian/dask_groupby>`_ is still under development.
 
         Parameters
         ----------
