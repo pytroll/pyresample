@@ -598,11 +598,20 @@ def get_sample_from_neighbour_info(resample_type, output_shape, data,
         Set undetermined pixels to this value.
         If fill_value is None a masked array is returned
         with undetermined pixels masked
+    with_uncert : bool, optional
+        If True, also return uncertainty estimates.
 
     Returns
     -------
     result : numpy array
         Source data resampled to target geometry
+    result, stddev, count : numpy array, numpy array, numpy array
+        Returned when ``with_uncert`` is True.
+        ``stddev`` is the standard deviation of the resampled values.
+        ``count`` is the number of contributing samples per pixel.
+        If the neighbour search is empty, ``result`` is filled or masked as
+        usual, ``stddev`` is a fully masked array of NaNs, and ``count`` is
+        zeros, or a masked zero array when ``fill_value`` is None.
     """
     if data.ndim > 2 and data.shape[0] * data.shape[1] == valid_input_index.size:
         data = data.reshape(data.shape[0] * data.shape[1], data.shape[2])
