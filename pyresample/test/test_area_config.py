@@ -313,3 +313,15 @@ def test_unused_params_warn():
     units: m"""
     with pytest.warns(UserWarning, match=r"Unused/unexpected area definition parameter.*revolution"):
         load_area_from_string(yaml_str)
+
+
+@pytest.mark.parametrize("crs", ["EPSG:3035", "EPSG:3857"])
+def test_create_area_def_km_units_keep_xy_order(crs):
+    """Test that kilometre inputs are (x, y) whatever the axis order of the CRS is."""
+    from pyresample import create_area_def
+
+    area = create_area_def("a", crs, area_extent=(4000, 3000, 4600, 3400), shape=(4, 6), units="km")
+    np.testing.assert_allclose(area.area_extent, (4000000, 3000000, 4600000, 3400000))
+
+    area = create_area_def("a", crs, center=(4300, 3200), radius=(300, 200), shape=(4, 6), units="km")
+    np.testing.assert_allclose(area.area_extent, (4000000, 3000000, 4600000, 3400000))
