@@ -76,23 +76,27 @@ def _is_area_like(area_obj: Any) -> bool:
 def _get_slice_starts_stops(src_area, area_to_cover):
     """Get x and y start and stop points for slicing."""
     llx, lly, urx, ury = area_to_cover.area_extent
-    x, y = src_area.get_array_coordinates_from_projection_coordinates([llx, urx], [lly, ury])
-
-    # we use `round` because we want the *exterior* of the pixels to contain the area_to_cover's area extent.
-    if (src_area.area_extent[0] > src_area.area_extent[2]) ^ (llx > urx):
-        xstart = max(0, round(x[1]))
-        xstop = min(src_area.width, round(x[0]) + 1)
-    else:
-        xstart = max(0, round(x[0]))
-        xstop = min(src_area.width, round(x[1]) + 1)
-    if (src_area.area_extent[1] > src_area.area_extent[3]) ^ (lly > ury):
-        ystart = max(0, round(y[0]))
-        ystop = min(src_area.height, round(y[1]) + 1)
-    else:
-        ystart = max(0, round(y[1]))
-        ystop = min(src_area.height, round(y[0]) + 1)
-
+    x0, y0 = src_area.pixel_upper_left
+    xstart, xstop = _get_axis_bounds(llx, urx, x0, src_area.pixel_size_x, src_area.width)
+    ystart, ystop = _get_axis_bounds(ury, lly, y0, -src_area.pixel_size_y, src_area.height)
     return xstart, xstop, ystart, ystop
+
+
+def _get_axis_bounds(first, last, center, step, size):
+    """Find the half-open range of pixels covering a projected interval."""
+    if step < 0:
+        first, last, center, step = -first, -last, -center, -step
+    lower, upper = sorted((first, last))
+
+    # Compare the nearest edges in projection space as in AreaDefinition.__getitem__.
+    # Converting an aligned edge back to pixel coordinates can lose precision.
+    start = round((lower - center) / step + 0.5)
+    stop = round((upper - center) / step + 0.5)
+    if center + (start - 0.5) * step > lower:
+        start -= 1
+    if center + (stop - 0.5) * step < upper:
+        stop += 1
+    return max(0, start), min(size, stop)
 
 
 def _get_area_boundary(area_to_cover: AreaDefinition) -> Boundary:

@@ -2681,7 +2681,11 @@ class AreaDefinition(_ProjectionDefinition):
         return proj4_dict_to_str(self.proj_dict)
 
     def get_area_slices(self, area_to_cover, shape_divisible_by=None):
-        """Compute the slice to read based on an `area_to_cover`."""
+        """Return the column and row slices needed to cover `area_to_cover`.
+
+        For areas in the same projection, include partially covered pixels
+        but not pixels that only touch the target at an edge.
+        """
         from .future.geometry._subset import get_area_slices
         return get_area_slices(self, area_to_cover, shape_divisible_by)
 
