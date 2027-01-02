@@ -340,6 +340,45 @@ def test_get_extrema_skipna(method, expected, skipna, chunks, use_xarray):
     np.testing.assert_equal(result.compute(), expected)
 
 
+@pytest.mark.parametrize("method, skipped", [("min", -7.), ("max", 3.), ("abs_max", -7.)])
+@pytest.mark.parametrize("skipna", [True, False])
+@pytest.mark.parametrize("fill_value", [-999, 255])
+@pytest.mark.parametrize("use_xarray", [False, True])
+def test_get_extrema_fill_value(method, skipped, skipna, fill_value, use_xarray):
+    """Treat finite fill values as missing input when calculating bucket extrema."""
+    area = create_area_def('test', {'proj': 'latlong'}, width=2, height=2,
+                           center=(0, 0), resolution=10)
+    lons = da.from_array(np.array([1., 2., 3., -1., -1., 20.]), chunks=2)
+    lats = da.from_array(np.array([1., 2., 3., 1., -1., 20.]), chunks=2)
+    resampler = bucket.BucketResampler(area, lons, lats)
+    values = np.array([fill_value, -7., 3., fill_value, 5., fill_value])
+    data = da.from_array(values, chunks=3)
+    if use_xarray:
+        data = xr.DataArray(data)
+
+    with dask.config.set(scheduler=CustomScheduler(max_computes=0)):
+        result = getattr(resampler, 'get_' + method)(data, fill_value=fill_value, skipna=skipna)
+
+    expected = np.array([[np.nan, skipped if skipna else np.nan], [5., np.nan]])
+    np.testing.assert_equal(result.compute(), expected)
+    np.testing.assert_equal(values, [fill_value, -7., 3., fill_value, 5., fill_value])
+
+
+def test_get_extrema_integer_fill_value():
+    """Handle finite fill values in integer input."""
+    area = create_area_def('test', {'proj': 'latlong'}, width=2, height=2,
+                           center=(0, 0), resolution=10)
+    lons = np.array([1., 2., -1., 20.])
+    lats = np.array([1., 2., 1., 20.])
+    resampler = bucket.BucketResampler(area, lons, lats)
+    data = da.from_array(np.array([255, 300, 5, 255], dtype=np.uint16), chunks=4)
+
+    np.testing.assert_equal(resampler.get_min(data, fill_value=255, skipna=False).compute(),
+                            [[5., np.nan], [np.nan, np.nan]])
+    np.testing.assert_equal(resampler.get_max(data, fill_value=255).compute(),
+                            [[5., 300.], [np.nan, np.nan]])
+
+
 def _get_average_result(resampler, data, **kwargs):
     """Compute the bucket average with kwargs and check that no dask computation is performed."""
     with dask.config.set(scheduler=CustomScheduler(max_computes=0)):
