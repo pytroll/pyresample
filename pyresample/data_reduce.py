@@ -247,7 +247,7 @@ def _get_valid_index(lons_side1, lons_side2, lons_side3, lons_side4,
         prev = None
         side_sum = 0
         for lon in side:
-            if prev:
+            if prev is not None:
                 delta = lon - prev
                 if abs(delta) > 180:
                     delta = (abs(delta) - 360) * (delta // abs(delta))
