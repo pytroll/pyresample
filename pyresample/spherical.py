@@ -516,6 +516,29 @@ class Arc(object):
         return None, None
 
 
+def _next_polygon_intersection(arc, arcs, known_inter=None):
+    """Skip distant polygon edges before testing their exact intersections."""
+    if len(arcs) < 16:
+        return arc.get_next_intersection(arcs, known_inter)
+
+    bounds = [(a.start.lon, a.start.lat, a.end.lon, a.end.lat) for a in (arc, *arcs)]
+    lon, lat, end_lon, end_lat = np.asarray(bounds).T
+    starts = SCoordinate(lon, lat).to_cart().cart
+    ends = SCoordinate(end_lon, end_lat).to_cart().cart
+    # Chord distances to any point on an arc sum to at most its arc length.
+    # Its chord midpoint and half its arc length thus bound the arc in 3D.
+    centers = 0.5 * (starts + ends)
+    half_chords = 0.5 * np.linalg.norm(ends - starts, axis=1)
+    radii = np.arcsin(np.minimum(1.0, half_chords))
+    # The two allclose endpoint checks together allow less than 1e-4
+    # radians over the full longitude and latitude ranges.
+    reach = radii[0] + radii[1:] + 1e-4
+    deltas = centers[1:] - centers[0]
+    far = np.einsum("ij,ij->i", deltas, deltas) > reach ** 2
+    nearby = (a for a, skip in zip(arcs, far, strict=True) if not skip)
+    return arc.get_next_intersection(nearby, known_inter)
+
+
 class SphPolygon:
     """Spherical polygon.
 
@@ -647,7 +670,7 @@ class SphPolygon:
 
         # find the first intersection, to start from.
         for edge1 in arcs1:
-            inter, edge2 = edge1.get_next_intersection(arcs2)
+            inter, edge2 = _next_polygon_intersection(edge1, arcs2)
             if inter is not None and inter != edge1.end and inter != edge2.end:
                 break
 
@@ -690,7 +713,7 @@ class SphPolygon:
             nodes.append(inter)
 
             for edge1 in narcs1:
-                inter, edge2 = edge1.get_next_intersection(narcs2, inter)
+                inter, edge2 = _next_polygon_intersection(edge1, narcs2, inter)
                 if inter is not None:
                     break
                 elif len(nodes) > 0 and edge1.end not in [nodes[-1], nodes[0]]:
@@ -745,7 +768,7 @@ class SphPolygon:
 
         other_arcs = [edge for edge in other.aedges()]
         for arc in [arc1, arc2, arc3]:
-            inter, other_arc = arc.get_next_intersection(other_arcs)
+            inter, other_arc = _next_polygon_intersection(arc, other_arcs)
             if inter is not None:
                 sarc = Arc(arc.start, inter)
                 earc = Arc(inter, other_arc.end)
