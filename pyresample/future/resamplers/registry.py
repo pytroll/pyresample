@@ -135,9 +135,10 @@ def create_resampler(
             class will be chosen based on the geometry types provided. This
             is currently always the 'nearest' (nearest neighbor) resampler.
         cache:
-            ResampleCache instance used by
+            :class:`~pyresample.cache.CacheFactory`, or a directory, used by
             the resampler to cache intermediate results for improved resampling
             performance on multiple executions or future use of the resampler.
+            See :class:`~pyresample.future.resamplers.resampler.Resampler`.
         kwargs:
             Additional keyword arguments to pass to the Resampler. Note that
             most resamplers do not have additional keyword arguments on

@@ -22,6 +22,7 @@ import abc
 import hashlib
 import json
 import logging
+import os
 from typing import TYPE_CHECKING, Optional, Union
 
 try:
@@ -29,10 +30,13 @@ try:
 except ImportError:
     xr = None
 
+from pyresample._caching import ZarrCacheFactory
 from pyresample.geometry import AreaDefinition, CoordinateDefinition
 
 if TYPE_CHECKING:
     from _hashlib import HASH
+
+    from pyresample._caching import CacheFactory
 
 logger = logging.getLogger(__name__)
 
@@ -210,7 +214,7 @@ class Resampler:
     def __init__(self,
                  source_geo_def: Union[CoordinateDefinition, AreaDefinition],
                  target_geo_def: Union[CoordinateDefinition, AreaDefinition],
-                 cache=None,
+                 cache: CacheFactory | str | os.PathLike | None = None,
                  ):
         """Initialize resampler with geolocation information.
 
@@ -220,15 +224,20 @@ class Resampler:
             target_geo_def:
                 Geolocation definition for the area to resample data to.
             cache:
-                :class:`~pyresample.cache.ResampleCache` instance used by
-                the resampler to cache.
+                :class:`~pyresample.cache.CacheFactory`, like
+                :class:`~pyresample.cache.ZarrCacheFactory`, giving the
+                resampler the cache for the look-up tables it computes, or
+                a directory to cache them in as Zarr. Resamplers that
+                cache get the cache of their own namespace and
+                :attr:`version` from it. If not given, the
+                ``cache_resampling_luts`` and ``cache_dir`` configuration
+                options decide.
 
         """
         self.source_geo_def = source_geo_def
         self.target_geo_def = target_geo_def
-        if isinstance(cache, str):
-            # TODO: convenience for file based caching
-            raise NotImplementedError()
+        if isinstance(cache, (str, os.PathLike)):
+            cache = ZarrCacheFactory(cache)
         self.cache = cache
 
     @property
