@@ -1012,6 +1012,7 @@ class SwathDefinition(CoordinateDefinition):
 
         area = DynamicAreaDefinition(area_id, description, proj_dict)
         lons, lats = self.get_edge_lonlats()
+        lons, lats = da.compute(lons, lats)
         return area.freeze((lons, lats), shape=(height, width))
 
 
