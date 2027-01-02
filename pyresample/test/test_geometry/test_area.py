@@ -14,6 +14,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 """Test AreaDefinition objects."""
 import io
+import itertools
 import sys
 from glob import glob
 from unittest.mock import patch
@@ -1304,6 +1305,30 @@ class TestMakeSliceDivisible:
         res = _make_slice_divisible(sli, 1000, factor=factor)
         assert (res.stop - res.start) % factor == 0
 
+    @pytest.mark.parametrize(
+        ("sli", "max_size", "factor", "exp_slice"),
+        [
+            # Extend the end
+            (slice(2, 5), 10, 2, slice(2, 6)),
+            (slice(0, 9), 10, 2, slice(0, 10)),
+            # Extend the start when there is no room at the end
+            (slice(5, 10), 10, 2, slice(4, 10)),
+            # Extend both
+            (slice(8, 17), 20, 8, slice(4, 20)),
+            (slice(1, 10), 12, 4, slice(0, 12)),
+            # No room on either side
+            (slice(0, 9), 9, 2, slice(0, 8)),
+            (slice(1, 10), 10, 4, slice(1, 9)),
+            # Can't ever be divisible
+            (slice(0, 2), 3, 4, slice(0, 2)),
+        ]
+    )
+    def test_make_slice_divisible_limits(self, sli, max_size, factor, exp_slice):
+        """Test that divisible slices stay inside the array and keep as much of the original as possible."""
+        from pyresample.future.geometry._subset import _make_slice_divisible
+
+        assert _make_slice_divisible(sli, max_size, factor=factor) == exp_slice
+
 
 def assert_np_dict_allclose(dict1, dict2):
     """Check allclose on dicts."""
@@ -1547,6 +1572,14 @@ def test_enclose_areas(create_test_area):
 class TestAreaDefGetAreaSlices:
     """Test AreaDefinition's get_area_slices."""
 
+    def test_get_area_slices_aligned_subset(self, geos_src_area):
+        """Test that cropping around a subset of the source area recovers the same pixels."""
+        rows, cols = slice(54, 822), slice(1461, 2485)
+        subset = geos_src_area[rows, cols]
+
+        assert geos_src_area.get_area_slices(subset) == (cols, rows)
+        assert geos_src_area.crop_around(subset).shape == subset.shape
+
     def test_get_area_slices_geos_subset(self, geos_src_area, create_test_area):
         """Check area slicing."""
         area_def = geos_src_area
@@ -1633,6 +1666,34 @@ class TestAreaDefGetAreaSlices:
             assert slice_x == slice(46, 3667, None)
             assert slice_y == slice(56, 3659, None)
 
+    @pytest.mark.parametrize(
+        ("first_col", "first_row"),
+        [
+            (3684, 1244),  # https://github.com/ssec/polar2grid/issues/691
+            (3500, 4500),
+            (5500, 1500),
+            (6500, 2500),
+        ]
+    )
+    def test_get_area_slices_geos_sector_edges(self, create_test_area, first_col, first_row):
+        """Test that nothing is cropped from a geostationary sector that is completely inside the other area.
+
+        The sector's corners are converted to lon/lats and back, which can put any of them slightly outside
+        of the sector. If those are considered invalid then almost all of the sector gets cropped.
+        """
+        size = 1000
+        pixel_size = 1002.0086
+        xmin = -5434894.885 + first_col * pixel_size
+        ymax = 5434894.885 - first_row * pixel_size
+        src_area = create_test_area(
+            {"proj": "geos", "lon_0": -75.0, "h": 35786023.0, "sweep": "x", "ellps": "GRS80", "units": "m"},
+            size, size,
+            (xmin, ymax - size * pixel_size, xmin + size * pixel_size, ymax))
+        area_to_cover = create_test_area("EPSG:4326", 1000, 700, (-130.0, -10.0, -30.0, 60.0))
+        slice_x, slice_y = src_area.get_area_slices(area_to_cover)
+        assert slice_x == slice(0, size)
+        assert slice_y == slice(0, size)
+
     def test_get_area_slices_nongeos(self, create_test_area):
         """Check area slicing for non-geos projections."""
         x_size = 3712
@@ -1674,6 +1735,108 @@ class TestAreaDefGetAreaSlices:
         assert slice_lines == expected_slice_lines
         assert slice_cols == expected_slice_cols
 
+    @pytest.mark.parametrize(
+        "src_extent",
+        [
+            (0.0, 0.0, 10.0, 10.0),
+            # Pixel edges that can't be represented exactly
+            (-5570248.477339745, -5561247.267842293, 5567248.074173927, 5570248.477339745),
+            # Flipped in the X, Y, and both directions
+            (10.0, 0.0, 0.0, 10.0),
+            (0.0, 10.0, 10.0, 0.0),
+            (10.0, 10.0, 0.0, 0.0),
+        ]
+    )
+    def test_same_crs_aligned_crop(self, create_test_area, src_extent):
+        """Test that cropping along pixel edges doesn't include any extra pixels."""
+        size = 10
+        src_area = create_test_area({"proj": "lcc", "lat_1": 25.0, "lat_2": 25.0}, size, size, src_extent)
+        for start, stop in itertools.combinations(range(size + 1), 2):
+            x_slice = slice(start, stop)
+            y_slice = slice(size - stop, size - start)
+            cropped_area = src_area[y_slice, x_slice]
+            assert src_area.get_area_slices(cropped_area) == (x_slice, y_slice)
+
+    def test_same_crs_crop_of_crop(self, geos_src_area):
+        """Test that floating point error from cropping multiple times doesn't include any extra pixels."""
+        first_crop = geos_src_area[1000:3000, 900:3100]
+        for start in range(0, 1900, 100):
+            stop = start + 57
+            second_crop = first_crop[start:stop, start:stop]
+            slice_x, slice_y = geos_src_area.get_area_slices(second_crop)
+            assert slice_x == slice(900 + start, 900 + stop)
+            assert slice_y == slice(1000 + start, 1000 + stop)
+
+    def test_same_crs_mixed_resolutions(self, create_test_area):
+        """Test cropping a fine resolution area to part of a coarse one when their pixel edges nearly line up."""
+        crs = {"proj": "geos", "h": 35785831.0, "a": 6378169.0, "rf": 295.488065897001, "units": "m"}
+        # Satpy's SEVIRI grids. The 3km grid starts 1 pixel, minus 0.0004, into the 1km grid.
+        area_1km = create_test_area(crs, 11136, 11136, (-5571248.412732527, -5566247.740968115,
+                                                        5566247.740968115, 5571248.412732527))
+        area_3km = create_test_area(crs, 3712, 3712, (-5570248.686685662, -5567248.28340708,
+                                                      5567248.28340708, 5570248.686685662))
+        slice_x, slice_y = area_1km.get_area_slices(area_3km[100:200, 1500:1750])
+        assert slice_x == slice(1500 * 3 + 1, 1750 * 3 + 1)
+        assert slice_y == slice(100 * 3 + 1, 200 * 3 + 1)
+
+    @pytest.mark.parametrize(
+        ("xmin", "xmax", "exp_slice"),
+        [
+            (3.0, 6.0, slice(3, 6)),
+            # Any real overlap includes the whole pixel
+            (2.99, 6.01, slice(2, 7)),
+            (3.99, 5.01, slice(3, 6)),
+            (4.2, 4.4, slice(4, 5)),
+            # Floating point error does not
+            (3.0 - 1e-9, 6.0 + 1e-9, slice(3, 6)),
+            (3.0 + 1e-9, 6.0 - 1e-9, slice(3, 6)),
+            # Much smaller than a pixel and on top of a pixel edge
+            (4.0 - 1e-5, 4.0 + 1e-5, slice(4, 5)),
+            # Extending past the source area
+            (-5.0, 2.0, slice(0, 2)),
+            (7.0, 15.0, slice(7, 10)),
+            (-5.0, 15.0, slice(0, 10)),
+        ]
+    )
+    def test_same_crs_partial_pixels(self, create_test_area, xmin, xmax, exp_slice):
+        """Test which pixels are included when the extents are not exactly on pixel edges."""
+        src_area = create_test_area("EPSG:4326", 10, 10, (0.0, 0.0, 10.0, 10.0))
+        area_to_cover = create_test_area("EPSG:4326", 5, 5, (xmin, 10.0 - xmax, xmax, 10.0 - xmin))
+        slice_x, slice_y = src_area.get_area_slices(area_to_cover)
+        assert slice_x == exp_slice
+        assert slice_y == exp_slice
+        assert isinstance(slice_x.start, int)
+        assert isinstance(slice_x.stop, int)
+
+    @pytest.mark.parametrize("size", [10, 11])
+    @pytest.mark.parametrize("num_sizes", [-3, -1, 1, 3])
+    @pytest.mark.parametrize("axis", ["x", "y"])
+    def test_same_crs_no_overlap(self, create_test_area, size, num_sizes, axis):
+        """Test that areas that only touch (1 size away) or are completely separate can't be sliced."""
+        x_shift = num_sizes * size if axis == "x" else 0
+        y_shift = num_sizes * size if axis == "y" else 0
+        src_area = create_test_area("EPSG:4326", size, size, (0, 0, size, size))
+        other_area = create_test_area("EPSG:4326", size, size, (x_shift, y_shift, size + x_shift, size + y_shift))
+        with pytest.raises(NotImplementedError):
+            src_area.get_area_slices(other_area)
+
+    @pytest.mark.parametrize("crop_crs", ["EPSG:4326", "EPSG:4269"])
+    @pytest.mark.parametrize("factor", [2, 4])
+    def test_shape_divisible_by(self, create_test_area, crop_crs, factor):
+        """Test that the sliced shape is divisible for both identical and different projections."""
+        src_area = create_test_area("EPSG:4326", 20, 20, (0.0, 0.0, 20.0, 20.0))
+        area_to_cover = create_test_area(crop_crs, 5, 5, (14.5, 1.5, 18.5, 6.5))
+        slice_x, slice_y = src_area.get_area_slices(area_to_cover)
+        assert (slice_x.stop - slice_x.start) % factor != 0
+        div_slice_x, div_slice_y = src_area.get_area_slices(area_to_cover, shape_divisible_by=factor)
+        assert div_slice_x.start <= slice_x.start
+        assert div_slice_x.stop >= slice_x.stop
+        assert div_slice_y.start <= slice_y.start
+        assert div_slice_y.stop >= slice_y.stop
+        sliced_shape = src_area[div_slice_y, div_slice_x].shape
+        assert sliced_shape[0] % factor == 0
+        assert sliced_shape[1] % factor == 0
+
     def test_non_geos_can_be_cropped(self, create_test_area):
         """Test that non-geos areas can be cropped also."""
         src_area = create_test_area(dict(proj="utm", zone=33),
@@ -1706,7 +1869,7 @@ class TestAreaDefGetAreaSlices:
         crop_area = create_test_area({'proj': 'latlong'},
                                      100, 100,
                                      (15.9689, 58.5284, 16.4346, 58.6995))
-        cache_glob = str(tmp_path / "geometry_slices_v1" / "*.json")
+        cache_glob = str(tmp_path / "geometry_slices_v2" / "*.json")
         with pyresample.config.set(cache_dir=tmp_path, cache_geometry_slices=cache_slices):
             assert len(glob(cache_glob)) == 0
             slice_x, slice_y = src_area.get_area_slices(crop_area)
