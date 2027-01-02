@@ -1699,15 +1699,16 @@ class TestAreaDefGetAreaSlices:
 
     @pytest.mark.parametrize("cache_slices", [False, True])
     def test_area_slices_caching(self, create_test_area, tmp_path, cache_slices):
-        """Check that area slices can be cached."""
+        """Check that area slices can be cached in a directory that doesn't exist yet."""
         src_area = create_test_area(dict(proj="utm", zone=33),
                                     10980, 10980,
                                     (499980.0, 6490200.0, 609780.0, 6600000.0))
         crop_area = create_test_area({'proj': 'latlong'},
                                      100, 100,
                                      (15.9689, 58.5284, 16.4346, 58.6995))
-        cache_glob = str(tmp_path / "geometry_slices_v1" / "*.json")
-        with pyresample.config.set(cache_dir=tmp_path, cache_geometry_slices=cache_slices):
+        cache_dir = tmp_path / "pytroll" / "pyresample"
+        cache_glob = str(cache_dir / "geometry_slices_v1" / "*.json")
+        with pyresample.config.set(cache_dir=cache_dir, cache_geometry_slices=cache_slices):
             assert len(glob(cache_glob)) == 0
             slice_x, slice_y = src_area.get_area_slices(crop_area)
             assert len(glob(cache_glob)) == int(cache_slices)
@@ -1716,7 +1717,7 @@ class TestAreaDefGetAreaSlices:
 
         if cache_slices:
             from pyresample.future.geometry._subset import get_area_slices
-            with pyresample.config.set(cache_dir=tmp_path):
+            with pyresample.config.set(cache_dir=cache_dir):
                 get_area_slices.cache_clear()
             assert len(glob(cache_glob)) == 0
 
